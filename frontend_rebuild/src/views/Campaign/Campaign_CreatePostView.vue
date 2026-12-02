@@ -80,7 +80,7 @@
     onMounted(() => {
       window.addEventListener('resize', updateScreenWidth);
     });
-    
+
     onUnmounted(() => {
       window.removeEventListener('resize', updateScreenWidth);
     });
@@ -167,7 +167,7 @@
     <v-container
         fluid
         :class="['fill-height', 'align-start', 'bg-grey-lighten-4', 'py-10']">
-        <v-card 
+        <v-card
         :class="['bg-grey-lighten-4', 'w-full']"
         flat
         >
@@ -404,7 +404,7 @@
                                 {{ $t(`sns.${p.name?.toLowerCase().replace(/\s+/g, '_')}`) }}
                               </div>
                             </div>
-                            
+
                           </v-scroll-y-transition>
                         </v-card>
                       </v-item>
@@ -485,7 +485,7 @@
                 </v-row>
               </v-container>
               <div class="flex my-5 justify-center items-center gap-10">
-                
+
                   <v-btn
                   variant="outlined"
                   color='black'
@@ -747,7 +747,7 @@
               </v-container>
 
               <div class="flex justify-center items-center gap-10">
-                
+
                 <div class="my-5 flex
                 justify-center items-center gap-10">
                   <v-btn
