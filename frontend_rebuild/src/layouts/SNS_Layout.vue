@@ -1,29 +1,39 @@
 <script setup>
-  import { currentProfile } from '@/libs/current-profile';
-  import { getAuth } from 'firebase/auth';
-  import { useRouter } from 'vue-router';
+import { useRoute } from 'vue-router'
 
+defineProps({
+  profile: Object,
+})
 
-  // console.log("Running Layout...");
-  //
-  //
+const route = useRoute()
 
-  // const router = useRouter()
-  // const { currentUser } = getAuth()
-  //
-  // if (!currentUser) {
-  //   router.push('/auth/login')
-  // } else {
-  //   const profile = await currentProfile()
-  //
-  //   if (!profile) {
-  //     router.push('/auth/register/details')
-  //   }
-  //
-  // }
-
+const platforms = [
+  { name: 'Instagram', label: 'sns.instagram' },
+  { name: 'Youtube', label: 'sns.youtube' },
+  { name: 'TikTok', label: 'sns.tiktok' },
+  { name: 'Bilibili', label: 'sns.bilibili' },
+  { name: 'Weibo', label: 'sns.weibo' },
+]
 </script>
 
 <template>
-  <router-view :profile="profile"></router-view>
+  <div>
+    <v-tabs
+      :model-value="route.name"
+      class="mb-4"
+      color="indigo"
+      show-arrows
+    >
+      <v-tab
+        v-for="platform in platforms"
+        :key="platform.name"
+        :value="platform.name"
+        :to="{ name: platform.name }"
+      >
+        {{ $t(platform.label) }}
+      </v-tab>
+    </v-tabs>
+
+    <router-view :profile="profile" />
+  </div>
 </template>

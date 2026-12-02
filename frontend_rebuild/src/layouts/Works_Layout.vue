@@ -1,25 +1,31 @@
 <script setup>
-  import { currentProfile } from '@/libs/current-profile';
-  import { getAuth } from 'firebase/auth';
-  import { useRouter } from 'vue-router';
+import { useRoute } from 'vue-router'
 
-  // console.log("Running Layout...");
+defineProps({
+  profile: Object,
+})
 
-  // const router = useRouter()
-  // const { currentUser } = getAuth()
-  //
-  // if (!currentUser) {
-  //   router.push('/auth/login')
-  // } else {
-  //   const profile = await currentProfile()
-  //   if (!profile) {
-  //     router.push('/auth/register/details')
-  //   }
-  // }
-
-
+const route = useRoute()
 </script>
 
 <template>
-  <router-view :profile="profile"></router-view>
+  <div>
+    <v-tabs
+      :model-value="route.meta.WorksTab"
+      class="mb-4"
+      color="indigo"
+      show-arrows
+    >
+      <v-tab value="music" :to="{ name: 'Works Music' }">
+        {{ $t('menu.music') }}
+      </v-tab>
+
+      <v-tab value="drama" :to="{ name: 'Works Drama' }">
+        {{ $t('menu.dramas') }}
+      </v-tab>
+
+    </v-tabs>
+
+    <router-view :profile="profile" />
+  </div>
 </template>
