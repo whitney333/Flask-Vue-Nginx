@@ -30,6 +30,7 @@ class AdminArtistController:
         try:
             artist_id = request.args.get("artist_id")
             tenant_id = request.args.get("tenant_id")
+            group_id = request.args.get("group_id", "").strip()
             english_name = request.args.get("name")
             korean_name = request.args.get("korean_name")
             order = request.args.get("order", "asc")
@@ -54,6 +55,14 @@ class AdminArtistController:
                     query["tenant_id"] = ObjectId(tenant_id)
                 except Exception:
                     pass
+
+            if group_id:
+                if not ObjectId.is_valid(group_id):
+                    return jsonify({
+                        "error": "Invalid group_id"
+                    }), 400
+
+                query["belong_group"] = ObjectId(group_id)
 
             if type:
                 query["type"] = {"$in": type.split(",")}
@@ -105,7 +114,7 @@ class AdminArtistController:
                 }
             })
             artists = list(Artists.objects.aggregate(pipeline))
-            total = Artists.objects(**query).count()
+            total = Artists.objects(__raw__=query).count()
 
 
             result = []

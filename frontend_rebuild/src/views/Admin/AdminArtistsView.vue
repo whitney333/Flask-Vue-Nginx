@@ -15,6 +15,73 @@ const currentYear = new Date().getFullYear()
 const debutYears = Array.from({ length: currentYear - 1950 + 1 }, (_, i) => 1950 + i)
 const birthYears = Array.from({ length: currentYear - 1950 + 1 }, (_, i) => 1950 + i)
 
+// belong group options
+const groupDropdownOpen = ref(false);
+const isTypingGroup = ref(false);
+const groupQuery = ref("");
+
+const selectedFilterGroup = computed(() =>
+  groupOptions.value.find((group) => group.id === filters.value.group_id)
+);
+
+const formatGroupLabel = (group) =>
+  group ? `${group.english_name}${group.korean_name ? ` (${group.korean_name})` : ""}` : "";
+
+// 輸入中顯示 groupQuery；未輸入時若已選 group 則顯示已選名稱
+const groupDisplayValue = computed(() => {
+  if (isTypingGroup.value) return groupQuery.value;
+  return formatGroupLabel(selectedFilterGroup.value);
+});
+
+const openGroupDropdown = () => {
+  groupDropdownOpen.value = true;
+  // 點擊輸入框準備搜尋時，若原本有選中 group，可清空讓使用者直接打字篩選
+  if (!isTypingGroup.value && selectedFilterGroup.value) {
+    groupQuery.value = "";
+    isTypingGroup.value = true;
+  }
+};
+
+const toggleGroupDropdown = () => {
+  if (groupDropdownOpen.value) {
+    closeGroupDropdown();
+  } else {
+    groupDropdownOpen.value = true;
+    groupQuery.value = "";
+    isTypingGroup.value = true;
+  }
+};
+
+const onGroupInput = (val) => {
+  groupQuery.value = val;
+  isTypingGroup.value = true;
+  groupDropdownOpen.value = true;
+
+  // 若使用者把文字清空，同步清除 group_id
+  if (!val.trim()) {
+    filters.value.group_id = "";
+  }
+};
+
+const selectFilterGroup = (groupId) => {
+  filters.value.group_id = groupId;
+  groupQuery.value = "";
+  isTypingGroup.value = false;
+  groupDropdownOpen.value = false;
+};
+
+const closeGroupDropdown = () => {
+  groupDropdownOpen.value = false;
+  isTypingGroup.value = false;
+  groupQuery.value = "";
+};
+
+const handleGroupFocusOut = (event) => {
+  if (!event.currentTarget.contains(event.relatedTarget)) {
+    closeGroupDropdown();
+  }
+};
+
 const profileImageFile = ref(null);
 const uploading = ref(false)
 const artists = ref([]);
@@ -197,6 +264,7 @@ const fetchArtists = async () => {
             page: page.value,
             limit: limit.value,
             tenant_id: filters.value.tenant_id,
+            group_id: filters.value.group_id,
             name: filters.value.english_name,
             korean_name: filters.value.korean_name,
             type: filters.value.type,
@@ -539,6 +607,7 @@ const formattedBirth = computed({
 // filters
 const filters = ref({
   tenant_id: "",
+  group_id: "",
   english_name: "",
   korean_name: "",
   type: "",
@@ -558,6 +627,9 @@ const resetFilters = () => {
   filters.value.type = "";
   filters.value.pronouns = "";
   filters.value.birth_year = "";
+  filters.value.group_id = "";
+  groupQuery.value = "";
+  isTypingGroup.value = false;
   page.value = 1
   fetchArtists()
 }
@@ -571,6 +643,20 @@ const companyFilter = (item, queryText, itemText) => {
 
   return text.includes(query);
 };
+
+const filteredGroupOptions = computed(() => {
+  const query = groupQuery.value.trim();
+
+  if (!query) return groupOptions.value;
+
+  return groupOptions.value.filter((group) => {
+    const groupName = group.korean_name
+      ? `${group.english_name ?? ''} (${group.korean_name})`
+      : group.english_name ?? '';
+
+    return companyFilter(group, query, groupName);
+  });
+});
 
 onMounted(async () => {
   await getGroupOptions();
@@ -887,7 +973,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
       {{ snackbar.message }}
     </v-snackbar>
 
-     <!-- Filters -->
+    <!-- Filters -->
     <div class="flex flex-wrap gap-4 mb-4 items-end">
       <!-- Tenant filter -->
       <div class="w-48 flex flex-col">
@@ -895,8 +981,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
         <div class="relative">
           <select
               v-model="filters.tenant_id"
-              class="w-full border border-gray-300 rounded-md px-3 py-2 text-sm
-              focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              class="h-[42px] w-full appearance-none border border-gray-300 rounded-md bg-white pl-3 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
               :class="filters.tenant_id === '' ? 'text-gray-400' : 'text-gray-700'"
           >
             <option value="" disabled selected hidden>Select Tenant</option>
@@ -904,13 +989,14 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                 v-for="tenant in tenantOptions"
                 :key="tenant.id"
                 :value="tenant.id"
+                class="text-gray-700"
             >
               {{ tenant.tenant_name }}
             </option>
           </select>
           <span class="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-500">
-            <i class="mdi mdi-menu-down text-xl"></i>
-          </span>
+        <i class="mdi mdi-menu-down text-xl"></i>
+      </span>
         </div>
       </div>
 
@@ -918,15 +1004,15 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
       <div class="w-64 flex flex-col">
         <label class="text-sm font-medium text-gray-700 mb-1">Artist Name</label>
         <div class="relative">
-          <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500">
-            <i class="mdi mdi-magnify"></i>
-          </span>
+      <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-500">
+        <i class="mdi mdi-magnify text-lg"></i>
+      </span>
           <input
               v-model="filters.english_name"
               type="text"
-              class="w-full border border-gray-300 rounded-md pl-10 pr-3 py-2 text-sm
-               focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              class="h-[42px] w-full border border-gray-300 rounded-md bg-white pl-10 pr-3 text-sm text-gray-700 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
               placeholder="Search artist..."
+              @keydown.enter="onFilterChange"
           />
         </div>
       </div>
@@ -935,16 +1021,102 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
       <div class="w-64 flex flex-col">
         <label class="text-sm font-medium text-gray-700 mb-1">Korean Name</label>
         <div class="relative">
-          <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500">
-            <i class="mdi mdi-magnify"></i>
-          </span>
+      <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-500">
+        <i class="mdi mdi-magnify text-lg"></i>
+      </span>
           <input
               v-model="filters.korean_name"
               type="text"
-              class="w-full border border-gray-300 rounded-md pl-10 pr-3 py-2 text-sm
-               focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              class="h-[42px] w-full border border-gray-300 rounded-md bg-white pl-10 pr-3 text-sm text-gray-700 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
               placeholder="Search Korean name..."
+              @keydown.enter="onFilterChange"
           />
+        </div>
+      </div>
+
+      <!-- Search group members (Input + Filterable Dropdown) -->
+      <div class="w-64 flex flex-col">
+        <label class="text-sm font-medium text-gray-700 mb-1">
+          Belonged Group
+        </label>
+
+        <div
+            class="relative"
+            @keydown.esc="closeGroupDropdown"
+            @focusout="handleGroupFocusOut"
+        >
+          <div class="relative">
+        <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-500">
+          <i class="mdi mdi-magnify text-lg"></i>
+        </span>
+
+            <input
+                type="text"
+                :value="groupDisplayValue"
+                :disabled="groupLoading"
+                :aria-expanded="groupDropdownOpen"
+                aria-label="Filter artists by group"
+                :placeholder="groupLoading ? 'Loading...' : 'All Groups'"
+                class="h-[42px] w-full border border-gray-300 rounded-md bg-white pl-10 pr-14 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
+                :class="selectedFilterGroup && !isTypingGroup ? 'text-gray-700' : 'text-gray-700 placeholder:text-gray-400'"
+                @focus="openGroupDropdown"
+                @click="openGroupDropdown"
+                @input="onGroupInput($event.target.value)"
+            />
+
+            <!-- 清除已選 group 按鈕 -->
+            <button
+                v-if="filters.group_id"
+                type="button"
+                aria-label="Clear selected group"
+                class="absolute right-8 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition"
+                @mousedown.prevent="selectFilterGroup('')"
+            >
+              <i class="mdi mdi-close-circle text-base"></i>
+            </button>
+
+            <button
+                type="button"
+                tabindex="-1"
+                aria-label="Toggle group dropdown"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
+                @mousedown.prevent="toggleGroupDropdown"
+            >
+              <i class="mdi mdi-menu-down text-xl"></i>
+            </button>
+          </div>
+
+          <div
+              v-if="groupDropdownOpen"
+              class="absolute z-50 mt-1 w-full max-h-60 overflow-y-auto rounded-md border border-gray-300 bg-white shadow-lg py-1"
+          >
+            <button
+                type="button"
+                class="block w-full px-3 py-2 text-left text-sm text-gray-500 hover:bg-indigo-50 focus:bg-indigo-50"
+                @mousedown.prevent="selectFilterGroup('')"
+            >
+              All Groups
+            </button>
+
+            <button
+                v-for="group in filteredGroupOptions"
+                :key="group.id"
+                type="button"
+                class="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-indigo-50 focus:bg-indigo-50"
+                :class="{ 'bg-indigo-50 font-medium text-indigo-700': filters.group_id === group.id }"
+                @mousedown.prevent="selectFilterGroup(group.id)"
+            >
+              {{ group.english_name }}{{ group.korean_name ? ` (${group.korean_name})` : '' }}
+            </button>
+
+            <p
+                v-if="groupQuery.trim() && !filteredGroupOptions.length"
+                role="status"
+                class="px-3 py-2 text-sm text-gray-500"
+            >
+              No matching groups
+            </p>
+          </div>
         </div>
       </div>
 
@@ -954,19 +1126,16 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
         <div class="relative">
           <select
               v-model="filters.type"
-              class="w-full border border-gray-300 rounded-md px-3 py-2 text-sm
-              focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              class="h-[42px] w-full appearance-none border border-gray-300 rounded-md bg-white pl-3 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
               :class="filters.type === '' ? 'text-gray-400' : 'text-gray-700'"
           >
-            <!-- placeholder -->
             <option value="" disabled selected hidden>Select Type</option>
-            <option value="Musician">Musician</option>
-            <option value="Actor">Actor</option>
+            <option value="Musician" class="text-gray-700">Musician</option>
+            <option value="Actor" class="text-gray-700">Actor</option>
           </select>
-          <!-- icon -->
           <span class="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-500">
-            <i class="mdi mdi-menu-down text-xl"></i>
-          </span>
+        <i class="mdi mdi-menu-down text-xl"></i>
+      </span>
         </div>
       </div>
 
@@ -976,20 +1145,17 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
         <div class="relative">
           <select
               v-model="filters.pronouns"
-              class="w-full border border-gray-300 rounded-md px-3 py-2 text-sm
-             focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              class="h-[42px] w-full appearance-none border border-gray-300 rounded-md bg-white pl-3 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
               :class="filters.pronouns === '' ? 'text-gray-400' : 'text-gray-700'"
           >
-            <!-- placeholder -->
             <option value="" disabled selected hidden>C/F/M</option>
-            <option value="C">Group</option>
-            <option value="F">Female</option>
-            <option value="M">Male</option>
+            <option value="C" class="text-gray-700">Group</option>
+            <option value="F" class="text-gray-700">Female</option>
+            <option value="M" class="text-gray-700">Male</option>
           </select>
-          <!-- icon -->
           <span class="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-500">
-            <i class="mdi mdi-menu-down text-xl"></i>
-          </span>
+        <i class="mdi mdi-menu-down text-xl"></i>
+      </span>
         </div>
       </div>
 
@@ -999,30 +1165,29 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
         <div class="relative">
           <select
               v-model="filters.birth_year"
-              class="w-full border border-gray-300 rounded-md px-3 py-2 text-sm
-              focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              class="h-[42px] w-full appearance-none border border-gray-300 rounded-md bg-white pl-3 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
               :class="filters.birth_year === '' ? 'text-gray-400' : 'text-gray-700'"
           >
-            <!-- placeholder -->
             <option value="" disabled selected hidden>Select Year</option>
             <option
                 v-for="year in birthYears"
                 :key="year"
                 :value="year"
+                class="text-gray-700"
             >
               {{ year }}
             </option>
           </select>
-          <!-- dropdown icon -->
           <span class="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-500">
-            <i class="mdi mdi-menu-down text-xl"></i>
-          </span>
+        <i class="mdi mdi-menu-down text-xl"></i>
+      </span>
         </div>
       </div>
 
       <!-- Reset button -->
       <button
-          class="h-[42px] px-4 text-sm border rounded-md hover:bg-gray-100 transition"
+          type="button"
+          class="h-[42px] px-4 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
           @click="resetFilters"
       >
         Reset
@@ -1030,7 +1195,8 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
 
       <!-- Submit button -->
       <button
-          class="h-[42px] px-4 text-sm rounded-md bg-gray-800 text-white hover:bg-gray-900 transition"
+          type="button"
+          class="h-[42px] px-4 text-sm font-medium rounded-md bg-gray-800 text-white hover:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
           @click="onFilterChange"
       >
         Submit
