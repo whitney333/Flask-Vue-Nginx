@@ -40,10 +40,16 @@ class CampaignTotalPlatform(EmbeddedDocument):
     name = StringField(required=False)
     count = IntField(required=False)
 
+class OfflineProposalDetails(EmbeddedDocument):
+    availability_months = ListField(DateTimeField(), required=True)
+    guarantee = StringField(required=True, min_length=1)
+    expected_attendance = IntField(required=True, min_value=1)
+    entourage = IntField(required=True, min_value=1)
+
 class Campaign(Document):
     campaign_id = StringField(required=True, unique=True)
     user_id = ReferenceField(Users, required=True)
-    created_at = DateTimeField(default=datetime.now())
+    created_at = DateTimeField(default=datetime.now)
     approved_at = DateTimeField(null=True)
     status = StringField(required=True)
     cancelled_at = DateTimeField(null=True)
@@ -51,13 +57,41 @@ class Campaign(Document):
     artist_id = LazyReferenceField(Artists, required=True)
     artist_en_name = StringField(required=True)
     artist_kr_name = StringField(required=True)
-    platform = ListField(required=True)
-    region = ListField(required=True)
-    budget = StringField(required=True)
+    # offline details
+    proposal_type = StringField(
+        required=True,
+        choices=("online", "offline"),
+        default="online",
+    )
+    offline_details = EmbeddedDocumentField(OfflineProposalDetails)
+
+    platform = ListField(default=list)
+    region = ListField(default=list)
+    budget = StringField()
     post = ListField(EmbeddedDocumentField(CampaignPost), default=lambda: [])
-    info = DictField(required=True)
+    info = DictField(default=dict)
     total_cost = FloatField(null=True, required=False)
     total_reach = IntField(null=True, required=False)
     total_country = ListField(EmbeddedDocumentField(CampaignTotalCountry), default=lambda: [])
     total_region = ListField(EmbeddedDocumentField(CampaignTotalRegion), default=lambda: [])
     total_platform = ListField(EmbeddedDocumentField(CampaignTotalPlatform), default=lambda: [])
+
+    def clean(self):
+        if self.proposal_type == "offline":
+            if self.offline_details is None:
+                raise ValidationError("offline_details is required for offline proposals.")
+            return
+
+        if self.proposal_type == "online":
+            missing_fields = [
+                field
+                for field in ("platform", "region", "info")
+                if not getattr(self, field)
+            ]
+            if self.budget is None:
+                missing_fields.append("budget")
+
+            if missing_fields:
+                raise ValidationError(
+                    f"Missing online proposal fields: {', '.join(missing_fields)}."
+                )
