@@ -19,12 +19,22 @@
     import { useUserStore } from "@/stores/user.js";
     import axios from '@/axios';
     import { useRouter } from 'vue-router';
+    import Campaign_OfflineProposalForm from '@/views/Campaign/components/Campaign_OfflineProposalForm.vue';
 
     const router = useRouter()
     const artistStore = useArtistStore()
     const userStore = useUserStore()
     const followedArtists = userStore.followedArtists
     const selectedArtist = ref(null)
+    const proposalType = ref(null)
+    const offlineSubmitting = ref(false)
+    const offlineDraft = ref({
+      availabilityMonths: [],
+      guaranteeMin: '',
+      guaranteeMax: '',
+      expectedAttendance: '',
+      entourage: '',
+    })
 
     const platform = ref([])
     const post = ref({
@@ -80,7 +90,7 @@
     onMounted(() => {
       window.addEventListener('resize', updateScreenWidth);
     });
-    
+
     onUnmounted(() => {
       window.removeEventListener('resize', updateScreenWidth);
     });
@@ -99,6 +109,11 @@
     }
     const changeState = (newState) => {
       state.value = newState;
+    }
+
+    const continueProposal = () => {
+      if (!selectedArtist.value?.id || !proposalType.value) return
+      changeState(proposalType.value === 'online' ? 'region' : 'offline')
     }
 
     // select the first artist by default
@@ -167,7 +182,7 @@
     <v-container
         fluid
         :class="['fill-height', 'align-start', 'bg-grey-lighten-4', 'py-10']">
-        <v-card 
+        <v-card
         :class="['bg-grey-lighten-4', 'w-full']"
         flat
         >
@@ -193,7 +208,7 @@
                 >
                   <v-fade-transition >
                     <span
-                      v-if="!expanded"
+                      v-if="!expanded && selectedArtist"
                       key="1"
                       class="text-lg font-medium capitalize"
                     >
@@ -204,7 +219,7 @@
               </v-row>
             </v-expansion-panel-title>
             <v-expansion-panel-text>
-              <v-item-group v-model="selectedArtist">
+              <v-item-group v-model="selectedArtist" :disabled="offlineSubmitting">
                 <v-container class="max-w-screen-md grid md:grid-cols-4 grid-cols-2 gap-5">
                     <div
                       v-for="(artist, i) in followedArtists"
@@ -245,11 +260,24 @@
                     </div>
                 </v-container>
               </v-item-group>
+
+              <v-radio-group
+                v-if="selectedArtist?.id"
+                v-model="proposalType"
+                :disabled="offlineSubmitting"
+                class="mx-auto mt-6 max-w-screen-md"
+                label="Proposal type"
+              >
+                <v-radio value="online" label="Propose Online Campaign" />
+                <v-radio value="offline" label="Propose Offline Event" />
+              </v-radio-group>
+
               <div class="flex justify-center items-center gap-10 my-5">
                 <div class="flex justify-center items-center">
                   <v-btn color='black'
                   class="w-32 text-none rounded-pill text-white"
-                  @click="() => changeState('region')">
+                  :disabled="!selectedArtist?.id || !proposalType || offlineSubmitting"
+                  @click="continueProposal">
                     <span class="font-medium">
                       {{ $t('campaign.next') }}
                     </span>
@@ -259,6 +287,22 @@
             </v-expansion-panel-text>
           </v-expansion-panel>
 
+          <v-expansion-panel v-if="selectedArtist?.id && proposalType === 'offline'" value="offline" class="mb-5">
+            <v-expansion-panel-title>
+              <span class="text-2xl font-medium">Offline event details</span>
+            </v-expansion-panel-title>
+            <v-expansion-panel-text>
+              <Campaign_OfflineProposalForm
+                v-model="offlineDraft"
+                :artist-id="selectedArtist.id"
+                @back="changeState('artist')"
+                @submitting="offlineSubmitting = $event"
+                @submitted="router.push('/campaign/posts')"
+              />
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+
+          <template v-if="selectedArtist?.id && proposalType === 'online'">
           <!--  region panel  -->
           <v-expansion-panel value="region" class="mb-5">
             <!--  selected value  -->
@@ -404,7 +448,7 @@
                                 {{ $t(`sns.${p.name?.toLowerCase().replace(/\s+/g, '_')}`) }}
                               </div>
                             </div>
-                            
+
                           </v-scroll-y-transition>
                         </v-card>
                       </v-item>
@@ -485,7 +529,7 @@
                 </v-row>
               </v-container>
               <div class="flex my-5 justify-center items-center gap-10">
-                
+
                   <v-btn
                   variant="outlined"
                   color='black'
@@ -747,7 +791,7 @@
               </v-container>
 
               <div class="flex justify-center items-center gap-10">
-                
+
                 <div class="my-5 flex
                 justify-center items-center gap-10">
                   <v-btn
@@ -773,6 +817,7 @@
             </v-expansion-panel-text>
           </v-expansion-panel>
 
+          </template>
         </v-expansion-panels>
         </v-card-text>
 
@@ -795,4 +840,3 @@
     /* transform: scale(1.1); */
   }
 </style>
-

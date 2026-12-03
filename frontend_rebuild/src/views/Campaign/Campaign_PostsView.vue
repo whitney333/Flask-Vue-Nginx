@@ -114,6 +114,9 @@ onMounted(() => {
   getAllCampaign();
 })
 
+const formatMonths = (details) =>
+  (details?.availability_months ?? []).map((month) => month.slice(0, 7)).join(', ')
+
 const formatDate = (dateStr) => {
   if (!dateStr) return ""
   const d = new Date(dateStr)
@@ -402,6 +405,9 @@ const exportDialogData = async () => {
                 <v-card-item>
                   <v-card-title class="text-base sm:text-lg font-semibold">
                     {{ $t('campaign.campaign') }}: {{ campaign.campaign_id }}
+                    <v-chip size="small" class="ml-2">
+                      {{ campaign.proposal_type === 'offline' ? 'Offline' : 'Online' }}
+                    </v-chip>
                   </v-card-title>
                   <v-card-subtitle class="text-xs sm:text-sm text-gray-600">
                     {{ $t('campaign.created_at') }}: {{ formatDate(campaign.created_at) }}
@@ -436,7 +442,7 @@ const exportDialogData = async () => {
                     </v-chip>
                     <!-- only when campaign is approved will show this icon  -->
                     <v-icon
-                        v-if="campaign.status === 'approved'"
+                        v-if="campaign.status === 'approved' && campaign.proposal_type !== 'offline'"
                         icon="mdi-chart-line"
                         class="ml-2 text-green-500 cursor-pointer"
                         @click="openPerformanceDialog(campaign)"
@@ -533,6 +539,7 @@ const exportDialogData = async () => {
                       <span class="break-words">{{ campaign.artist_en_name }}</span>
                     </div>
 
+                    <template v-if="campaign.proposal_type !== 'offline'">
                     <!-- Platform -->
                     <div class="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
                       <div class="flex items-center  gap-2">
@@ -560,6 +567,12 @@ const exportDialogData = async () => {
                         <span class="font-medium">{{ $t('campaign.budget') }}:</span>
                       </div>
                       <span class="break-words">{{ campaign.budget }}</span>
+                    </div>
+                    </template>
+
+                    <div v-else>
+                      <p>Available months: {{ formatMonths(campaign.offline_details) }}</p>
+                      <p>Guarantee (USD): {{ campaign.offline_details?.guarantee }}</p>
                     </div>
                   </div>
                 </v-card-text>
@@ -589,6 +602,25 @@ const exportDialogData = async () => {
 
                       <!-- Body -->
                       <v-card-text class="bg-[#F9F9F9] p-6">
+                        <div v-if="selectedCampaign?.proposal_type === 'offline'" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <p class="text-gray-500 text-sm">Available months</p>
+                            <p class="font-medium">{{ formatMonths(selectedCampaign.offline_details) }}</p>
+                          </div>
+                          <div>
+                            <p class="text-gray-500 text-sm">Guarantee (USD)</p>
+                            <p class="font-medium">{{ selectedCampaign.offline_details?.guarantee }}</p>
+                          </div>
+                          <div>
+                            <p class="text-gray-500 text-sm">Expected attendance</p>
+                            <p class="font-medium">{{ selectedCampaign.offline_details?.expected_attendance }}</p>
+                          </div>
+                          <div>
+                            <p class="text-gray-500 text-sm">Entourage (including artist)</p>
+                            <p class="font-medium">{{ selectedCampaign.offline_details?.entourage }}</p>
+                          </div>
+                        </div>
+                        <template v-else>
                         <div class="grid grid-cols-2 gap-4">
                           <div>
                             <p class="text-gray-500 text-sm">{{ $t('campaign.platform') }}</p>
@@ -647,6 +679,7 @@ const exportDialogData = async () => {
                           </div>
                           <p v-else class="text-gray-400 text-sm italic">No URL provided.</p>
                         </div>
+                        </template>
                       </v-card-text>
 
                       <!-- Footer -->
