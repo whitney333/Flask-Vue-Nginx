@@ -6,11 +6,61 @@ from .bilibili_service import BilibiliService
 from .weibo_service import WeiboService
 from .user_service import UserService
 from models.artist_model import Artists
-from models.campaign_model import Campaign
-from datetime import timedelta
+from models.campaign_model import Campaign, OfflineProposalDetails
+from datetime import datetime, timedelta, timezone
+from mongoengine.queryset.visitor import Q
 
 
 class CampaignService:
+
+    @staticmethod
+    def online_proposals():
+        return Q(proposal_type="online") | Q(proposal_type__exists=False)
+
+    @staticmethod
+    def build_offline_details(data):
+        selections = data.get("availability_months")
+        if not isinstance(selections, list) or not selections:
+            raise ValueError("Select at least one available month.")
+
+        current_month = datetime.now(timezone.utc).replace(
+            day=1, hour=0, minute=0, second=0, microsecond=0,
+        )
+        months = set()
+        for selection in selections:
+            if not isinstance(selection, str):
+                raise ValueError("Each month must be a UTC ISO date.")
+            try:
+                date = datetime.fromisoformat(selection.replace("Z", "+00:00"))
+            except ValueError as error:
+                raise ValueError("Each month must be a UTC ISO date.") from error
+            month_start = datetime(date.year, date.month, 1, tzinfo=timezone.utc)
+            if date != month_start or date.utcoffset() != timedelta(0):
+                raise ValueError("Use the first day of each month at 00:00 UTC.")
+            if month_start < current_month:
+                raise ValueError("Choose this month or a future month (UTC).")
+            months.add(month_start)
+
+        guarantee = data.get("guarantee")
+        if not isinstance(guarantee, dict) or guarantee.get("currency", "USD") != "USD":
+            raise ValueError("Guarantee must contain a minimum and maximum in USD.")
+        lowest, highest = guarantee.get("min"), guarantee.get("max")
+        if type(lowest) is not int or type(highest) is not int or not 0 <= lowest <= highest:
+            raise ValueError("Choose a valid USD range using whole dollar amounts.")
+
+        counts = {}
+        # New proposals require an artist and at least one accompanying person.
+        for key, minimum in (("expected_attendance", 1), ("entourage", 2)):
+            value = data.get(key)
+            if type(value) is not int or value < minimum or value > 2**53 - 1:
+                raise ValueError(f"{key} must be a whole number of at least {minimum}.")
+            counts[key] = value
+
+        return OfflineProposalDetails(
+            availability_months=sorted(months),
+            guarantee=f"US${lowest:,} - US${highest:,}",
+            **counts,
+        )
 
     @staticmethod
     def get_campaign_list_by_artist(user_id, artist_id=None):
@@ -28,7 +78,7 @@ class CampaignService:
         if artist_id:
             query["artist_id"] = artist_id
 
-        campaigns = Campaign.objects(**query).order_by("-approved_at")
+        campaigns = Campaign.objects(CampaignService.online_proposals(), **query).order_by("-approved_at")
 
         result = []
         for c in campaigns:

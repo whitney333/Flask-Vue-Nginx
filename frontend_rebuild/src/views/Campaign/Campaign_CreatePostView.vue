@@ -1,842 +1,1116 @@
 <script setup>
-    import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-    import getUnicodeFlagIcon from 'country-flag-icons/unicode'
-    import youtubeIcon from '@/assets/icons/youtube.svg';
-    import tiktokIcon from '@/assets/icons/tiktok.svg';
-    import instagramIcon from '@/assets/icons/instagram.svg';
-    import bilibiliIcon from '@/assets/icons/bilibili.svg';
-    import xiaohongshuIcon from '@/assets/icons/xiaohongshu.svg';
-    // import fanMeetIcon from '@/assets/icons/fanmeet.svg';
-    import youtubeBlackIcon from '@/assets/icons/youtube-black.svg';
-    import tiktokBlackIcon from '@/assets/icons/tiktok-black.svg';
-    import instagramBlackIcon from '@/assets/icons/instagram-black.svg';
-    import bilibiliBlackIcon from '@/assets/icons/bilibili-black.svg';
-    import xiaohongshuBlackIcon from '@/assets/icons/xiaohongshu-black.svg';
-    // import fanMeetBlackIcon from '@/assets/icons/fanmeet-black.svg';
-    import { regions, indexToCountry } from '@/libs/utils';
-    import { Book, Captions, Clipboard, DollarSign, File, FileTextIcon, Globe, Box, Link, RadioTower, Share2 } from 'lucide-vue-next';
-    import { useArtistStore } from "@/stores/artist.js";
-    import { useUserStore } from "@/stores/user.js";
-    import axios from '@/axios';
-    import { useRouter } from 'vue-router';
-    import Campaign_OfflineProposalForm from '@/views/Campaign/components/Campaign_OfflineProposalForm.vue';
+import { computed, nextTick, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
+import axios from '@/axios'
+import { regions } from '@/libs/utils'
+import { useUserStore } from '@/stores/user.js'
+import instagramIcon from '@/assets/icons/instagram.svg'
+import tiktokIcon from '@/assets/icons/tiktok.svg'
+import youtubeIcon from '@/assets/icons/youtube.svg'
+import xiaohongshuIcon from '@/assets/icons/xiaohongshu.svg'
+import bilibiliIcon from '@/assets/icons/bilibili.svg'
+import Campaign_OfflineProposalForm from '@/views/Campaign/components/Campaign_OfflineProposalForm.vue'
+import Campaign_RegionFlag from '@/views/Campaign/components/Campaign_RegionFlag.vue'
 
-    const router = useRouter()
-    const artistStore = useArtistStore()
-    const userStore = useUserStore()
-    const followedArtists = userStore.followedArtists
-    const selectedArtist = ref(null)
-    const proposalType = ref(null)
-    const offlineSubmitting = ref(false)
-    const offlineDraft = ref({
-      availabilityMonths: [],
-      guaranteeMin: '',
-      guaranteeMax: '',
-      expectedAttendance: '',
-      entourage: '',
-    })
+const { t } = useI18n({ useScope: 'global' })
+const router = useRouter()
+const userStore = useUserStore()
 
-    const platform = ref([])
-    const post = ref({
-      title: '',
-      description: '',
-      hashtag: [],
-      url: '',
-    })
+const normalizeRegionName = (name) => name === 'China' ? 'Mainland China' : name
 
-    const platforms = [
-      { name: "Instagram", icon: instagramIcon, color: "#FF0069", blackIcon: instagramBlackIcon },
-      { name: "Tiktok", icon: tiktokIcon, color: "#000000", blackIcon: tiktokBlackIcon },
-      { name: "YouTube", icon: youtubeIcon, color: "#FF0000", blackIcon: youtubeBlackIcon },
-      { name: "Rednote", icon: xiaohongshuIcon, color: "#FF2442", blackIcon: xiaohongshuBlackIcon},
-      { name: "Bilibili", icon: bilibiliIcon, color: "#00A1D6", blackIcon: bilibiliBlackIcon },
-      // { name: "Overseas fan meeting", icon: fanMeetIcon, color: "#00A1D6", blackIcon: fanMeetBlackIcon }
+const sortRegionNames = (names) => [...new Set(names.map(normalizeRegionName))]
+  .sort((first, second) => first.localeCompare(second, 'en'))
+
+const campaignRegions = {
+  Asia: sortRegionNames([...(regions.Asia ?? []), 'Mainland China', 'Macau']),
+  'North America': sortRegionNames((regions['North America'] ?? []).filter((country) => country !== 'Mexico')),
+  'South America': sortRegionNames([...(regions['South America'] ?? []), 'Mexico']),
+  Europe: sortRegionNames(regions.Europe ?? []),
+  Oceania: sortRegionNames(regions.Oceania ?? []),
+}
+
+const proposalTypes = [
+  { value: 'online', icon: 'mdi-bullhorn-outline', title: 'Propose Online Campaign', description: 'Promote your artist across social platforms.' },
+  { value: 'offline', icon: 'mdi-calendar-star', title: 'Propose Offline Event', description: 'Share available months and the event requirements.' },
+]
+
+const platforms = [
+  { name: 'Instagram', icon: instagramIcon },
+  { name: 'Tiktok', icon: tiktokIcon },
+  { name: 'YouTube', icon: youtubeIcon },
+  { name: 'Rednote', icon: xiaohongshuIcon },
+  { name: 'Bilibili', icon: bilibiliIcon },
+]
+
+const budgetOptions = [
+  'Less than US$100',
+  'US$100 - US$1,000',
+  'US$1,000 - US$5,000',
+  'US$5,000 - US$10,000',
+  'More than US$10,000',
+]
+
+const initialStep = { id: 'artist', title: 'campaign.select_artist', icon: 'mdi-account-outline' }
+const onlineSteps = [
+  { id: 'region', title: 'campaign.select_region', icon: 'mdi-earth' },
+  { id: 'platform', title: 'campaign.select_platform', icon: 'mdi-cellphone' },
+  { id: 'budget', title: 'campaign.budget', icon: 'mdi-cash' },
+  { id: 'post', title: 'campaign.post', icon: 'mdi-text-box-outline' },
+  { id: 'complete', title: 'campaign.complete', icon: 'mdi-clipboard-check-outline' },
+]
+const offlineStep = { id: 'offline', title: 'campaign.offline_event_details', fallback: 'Offline event details', icon: 'mdi-calendar-star' }
+
+const followedArtists = computed(() => (userStore.followedArtists ?? []).filter((artist) => artist?.id))
+const selectedArtist = ref(null)
+const proposalType = ref(null)
+const step = ref('artist')
+const stepHeading = ref(null)
+const attempted = ref(false)
+const onlineSubmitting = ref(false)
+const offlineSubmitting = ref(false)
+const submitted = ref(false)
+const submitError = ref('')
+const isSubmitting = computed(() => onlineSubmitting.value || offlineSubmitting.value)
+const selectedRegions = ref([])
+const selectedPlatforms = ref([])
+const budget = ref(null)
+const emptyPost = () => ({ title: '', description: '', hashtag: [], url: '' })
+const emptyOfflineDraft = () => ({
+  region: [],
+  monthInput: '',
+  availabilityMonths: [],
+  guaranteeMin: '',
+  guaranteeMax: '',
+  expectedAttendance: '',
+  entourage: '',
+})
+const post = ref(emptyPost())
+const hashtagInput = ref('')
+const offlineDraft = ref(emptyOfflineDraft())
+
+const storageScope = computed(() => userStore.firebase_id
+  ? `mishkan:campaign-proposal:v1:${encodeURIComponent(userStore.firebase_id)}`
+  : '')
+const draftKey = computed(() => storageScope.value && selectedArtist.value?.id && proposalType.value
+  ? `${storageScope.value}:${encodeURIComponent(selectedArtist.value.id)}:${proposalType.value}`
+  : '')
+const draftStatus = ref('')
+let loadedDraftKey = ''
+let resumeArtistId = null
+let resumeFromStorage = false
+
+const getStoredDraft = (key) => {
+  try {
+    return window.localStorage.getItem(key)
+  } catch {
+    draftStatus.value = 'unavailable'
+    return null
+  }
+}
+
+const readDraft = (key) => {
+  try {
+    const record = JSON.parse(getStoredDraft(key))
+    return record && typeof record === 'object' && !Array.isArray(record) ? record : {}
+  } catch {
+    return {}
+  }
+}
+
+const storeDraft = (key, content) => {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(content))
+    return true
+  } catch {
+    draftStatus.value = 'unavailable'
+    return false
+  }
+}
+
+const draftText = (value) => typeof value === 'string' ? value : ''
+const draftNumber = (value) => typeof value === 'number' && Number.isFinite(value) ? value : draftText(value)
+const draftList = (value) => Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []
+
+watch(step, async () => {
+  attempted.value = false
+  await nextTick()
+  stepHeading.value?.focus()
+})
+
+const artistOptionProps = (artist) => ({
+  subtitle: artist.korean_name,
+  prependAvatar: artist.image || undefined,
+  prependIcon: artist.image ? undefined : 'mdi-account',
+  lines: 'two',
+})
+
+const steps = computed(() => {
+  if (proposalType.value === 'online') return [initialStep, ...onlineSteps]
+  if (proposalType.value === 'offline') return [initialStep, offlineStep]
+  return [initialStep]
+})
+const currentIndex = computed(() => steps.value.findIndex(({ id }) => id === step.value))
+const currentStep = computed(() => steps.value[currentIndex.value] ?? initialStep)
+const stepTitle = ({ title, fallback }) => fallback ? t(title, fallback) : t(title)
+const isReview = computed(() => step.value === 'complete')
+const translateOption = (namespace, name) => t(`${namespace}.${name.toLowerCase().replace(/\s+/g, '_')}`, name)
+
+const regionOptions = computed(() => Object.entries(campaignRegions).flatMap(([group, countries]) => [
+  {
+    value: `region-heading:${group}`,
+    title: translateOption('country', group),
+    type: 'subheader',
+    props: { disabled: true },
+  },
+  ...countries.map((name) => ({ value: name, title: translateOption('country', name) })),
+]))
+
+const normalizedUrl = computed(() => {
+  const input = post.value.url?.trim()
+  if (!input) return ''
+  if (/\s/.test(input)) return null
+
+  try {
+    const hasScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(input)
+    const url = new URL(hasScheme ? input : `https://${input}`)
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : null
+  } catch {
+    return null
+  }
+})
+
+const setHashtags = (values) => {
+  post.value.hashtag = [...new Set((values ?? [])
+    .map((tag) => tag.trim().replace(/^#+/, ''))
+    .filter(Boolean)
+    .map((tag) => `#${tag}`))]
+}
+
+const validation = computed(() => ({
+  artist: !selectedArtist.value?.id
+    ? t('campaign.artist_required', 'Select an artist.')
+    : !proposalType.value && t('campaign.proposal_type_required', 'Choose a proposal type.'),
+  region: !selectedRegions.value.length && t('campaign.region_required', 'Select at least one market.'),
+  platform: !selectedPlatforms.value.length && t('campaign.platform_required', 'Select at least one platform.'),
+  budget: !budget.value && t('campaign.budget_required', 'Select a budget range.'),
+  title: !post.value.title?.trim() && t('campaign.title_required', 'Enter a title.'),
+  description: !post.value.description?.trim() && t('campaign.description_required', 'Enter a description.'),
+  hashtag: !post.value.hashtag.length && t('campaign.hashtags_required', 'Add at least one hashtag.'),
+  url: normalizedUrl.value === null && t('campaign.url_invalid', 'Enter a valid HTTP or HTTPS link.'),
+}))
+
+const postError = computed(() => validation.value.title || validation.value.description || validation.value.hashtag || validation.value.url)
+const stepError = (id) => id === 'post' ? postError.value : validation.value[id]
+
+const goBack = (index = currentIndex.value - 1) => {
+  if (isSubmitting.value || submitted.value || index < 0 || index >= currentIndex.value) return
+  step.value = steps.value[index].id
+}
+
+const returnToProposals = async () => {
+  submitted.value = true
+  if (draftKey.value) {
+    try {
+      window.localStorage.removeItem(draftKey.value)
+      const activeKey = `${storageScope.value}:active`
+      const active = readDraft(activeKey)
+      if (active.artistId === selectedArtist.value?.id && active.proposalType === proposalType.value) {
+        window.localStorage.removeItem(activeKey)
+      }
+    } catch {
+      draftStatus.value = 'unavailable'
+    }
+  }
+  try {
+    await router.push('/campaign/posts')
+  } catch {
+    // The confirmation link stays available if navigation fails.
+  }
+}
+
+const submitOnline = async () => {
+  const invalidStep = steps.value.find(({ id }) => stepError(id))
+  if (invalidStep) {
+    step.value = invalidStep.id
+    await nextTick()
+    attempted.value = true
+    return
+  }
+
+  onlineSubmitting.value = true
+  submitError.value = ''
+  try {
+    await axios.post('/campaign/v1/create', {
+      firebase_id: userStore.firebase_id,
+      email: userStore.email,
+      artist_id: selectedArtist.value.id,
+      artist_en_name: selectedArtist.value.english_name,
+      artist_kr_name: selectedArtist.value.korean_name,
+      region: selectedRegions.value,
+      platform: selectedPlatforms.value,
+      budget: budget.value,
+      info: {
+        title: post.value.title.trim(),
+        description: post.value.description.trim(),
+        hashtag: post.value.hashtag,
+        url: normalizedUrl.value,
+      },
+      status: 'submitted',
+    }, { headers: { 'Content-Type': 'application/json' } })
+  } catch (error) {
+    const apiError = error.response?.data?.error ?? error.response?.data?.err
+    submitError.value = typeof apiError === 'string' && error.response.status < 500
+      ? apiError
+      : t('campaign.submit_error', 'Unable to submit. Please try again.')
+    return
+  } finally {
+    onlineSubmitting.value = false
+  }
+
+  await returnToProposals()
+}
+
+const advance = async () => {
+  const requestedStep = step.value
+  if (draftKey.value !== loadedDraftKey) {
+    await nextTick()
+    if (step.value !== requestedStep) return
+  }
+  if (isSubmitting.value || submitted.value || step.value === 'offline') return
+  if (isReview.value) {
+    await submitOnline()
+    return
+  }
+  attempted.value = true
+  if (stepError(step.value)) return
+  step.value = steps.value[currentIndex.value + 1].id
+}
+
+const activeType = computed(() => proposalTypes.find(({ value }) => value === proposalType.value))
+const summaryRows = computed(() => {
+  if (proposalType.value === 'online') {
+    return [
+      { label: t('campaign.regions'), countries: selectedRegions.value },
+      { label: t('campaign.platforms'), value: selectedPlatforms.value.map((name) => translateOption('sns', name)).join(' · ') },
+      { label: t('campaign.budget'), value: budget.value },
     ]
+  }
+  if (proposalType.value !== 'offline') return []
 
-    const addHashtag = (event) => {
-      const value = event.target.value.trim()
-      if (value && !post.value.hashtag.includes(value)) {
-        const formatted = value.startsWith('#') ? value : `#${value}`
-        post.value.hashtag.push(formatted)
-      }
-      event.target.value = ''
+  const { region, availabilityMonths, guaranteeMin, guaranteeMax, expectedAttendance, entourage } = offlineDraft.value
+  const range = guaranteeMin !== '' && guaranteeMax !== '' ? `US$${guaranteeMin} – US$${guaranteeMax}` : ''
+  return [
+    { label: t('campaign.regions'), countries: region },
+    { label: t('campaign.availability_months', 'Available months'), value: availabilityMonths.join(' · ') },
+    { label: t('campaign.guarantee', 'Guarantee'), value: range },
+    { label: t('campaign.expected_attendance', 'Expected attendance'), value: expectedAttendance },
+    { label: t('campaign.entourage', 'Entourage'), value: entourage },
+  ]
+})
+
+const restoreDraft = (record) => {
+  const allowedRegions = new Set(Object.values(campaignRegions).flat())
+  const restoreRegions = (value) => [...new Set(draftList(value).map(normalizeRegionName))]
+    .filter((name) => allowedRegions.has(name))
+  selectedRegions.value = restoreRegions(record.region)
+  selectedPlatforms.value = draftList(record.platform).filter((name) => platforms.some((platform) => platform.name === name))
+  budget.value = budgetOptions.includes(record.budget) ? record.budget : null
+  post.value = {
+    title: draftText(record.info?.title),
+    description: draftText(record.info?.description),
+    hashtag: draftList(record.info?.hashtag),
+    url: draftText(record.info?.url),
+  }
+  hashtagInput.value = draftText(record.hashtagInput)
+
+  const details = record.offline ?? {}
+  offlineDraft.value = {
+    region: restoreRegions(details.region),
+    monthInput: draftText(details.monthInput),
+    availabilityMonths: draftList(details.availabilityMonths),
+    guaranteeMin: draftNumber(details.guaranteeMin),
+    guaranteeMax: draftNumber(details.guaranteeMax),
+    expectedAttendance: draftNumber(details.expectedAttendance),
+    entourage: draftNumber(details.entourage),
+  }
+}
+
+watch([storageScope, followedArtists, isSubmitting], ([scope, artists, busy], [previousScope] = []) => {
+  if (scope !== previousScope) {
+    loadedDraftKey = ''
+    draftStatus.value = ''
+    const active = scope ? readDraft(`${scope}:active`) : {}
+    resumeArtistId = draftText(active.artistId)
+    resumeFromStorage = Boolean(resumeArtistId)
+    proposalType.value = proposalTypes.some(({ value }) => value === active.proposalType) ? active.proposalType : null
+    selectedArtist.value = null
+    submitted.value = false
+    submitError.value = ''
+    step.value = 'artist'
+    restoreDraft({})
+  }
+
+  if (busy || submitted.value) return
+  const currentId = selectedArtist.value?.id ?? resumeArtistId
+  const matchingArtist = artists.find((artist) => artist.id === currentId)
+  if (artists.length && resumeFromStorage && !matchingArtist) {
+    resumeFromStorage = false
+    proposalType.value = null
+  }
+  selectedArtist.value = matchingArtist ?? artists[0] ?? null
+  if (!selectedArtist.value) step.value = 'artist'
+}, { immediate: true })
+
+watch(draftKey, (key, previousKey) => {
+  loadedDraftKey = ''
+  if (draftStatus.value !== 'unavailable') draftStatus.value = ''
+  if (!key) {
+    if (previousKey) restoreDraft({})
+    return
+  }
+
+  const record = readDraft(key)
+  restoreDraft(record)
+  if (resumeFromStorage) {
+    const savedIndex = steps.value.findIndex(({ id }) => id === record.step)
+    if (savedIndex > 0) {
+      const earlierSteps = steps.value.slice(0, savedIndex)
+      step.value = earlierSteps.find(({ id }) => stepError(id))?.id ?? record.step
     }
+    resumeFromStorage = false
+    resumeArtistId = null
+  }
+  if (record.step && draftStatus.value !== 'unavailable') draftStatus.value = 'restored'
+  loadedDraftKey = key
+  storeDraft(`${storageScope.value}:active`, {
+    artistId: selectedArtist.value.id,
+    proposalType: proposalType.value,
+  })
+}, { immediate: true })
 
-    const snackbar = ref({
-      show: false,
-      text: "",
-      color: "green",
-    });
-    const campaign_init_status = "submitted"
-    const loading = ref(false)
-    const region = ref([])
-    // default expand the artist panel
-    const state = ref('artist')
-    const budgetRange = [
-      'Less than US$100',
-      'US$100 - US$1,000',
-      'US$1,000 - US$5,000',
-      'US$5,000 - US$10,000',
-      'More than US$10,000',
-   ]
-    const budget = ref(budgetRange[0])
+watch(
+  [step, selectedRegions, selectedPlatforms, budget, post, hashtagInput, offlineDraft],
+  () => {
+    const key = draftKey.value
+    if (!key || key !== loadedDraftKey || submitted.value) return
 
-    const screenWidth = ref(window.innerWidth);
-
-    const updateScreenWidth = () => {
-      screenWidth.value = window.innerWidth;
-    };
-
-    onMounted(() => {
-      window.addEventListener('resize', updateScreenWidth);
-    });
-
-    onUnmounted(() => {
-      window.removeEventListener('resize', updateScreenWidth);
-    });
-    const handleBackBtn = () => {
-        router.go(-1)
-    }
-
-    const isLargeScreen = computed(() => screenWidth.value >= 1024); // Tailwind's lg: breakpoint (1024px)
-
-    const handleVisit = () => {
-      let url = post.value.url;
-      if (!url.startsWith('http')) {
-        url = 'http://' + url;
-      }
-      window.open(url);
-    }
-    const changeState = (newState) => {
-      state.value = newState;
-    }
-
-    const continueProposal = () => {
-      if (!selectedArtist.value?.id || !proposalType.value) return
-      changeState(proposalType.value === 'online' ? 'region' : 'offline')
-    }
-
-    // select the first artist by default
-    onMounted(() => {
-      if (followedArtists.length > 0) {
-        selectedArtist.value = followedArtists[0]
-      }
-    })
-
-    const onSubmitted = () => {
-      console.log('Submitted', {
-        firebase_id: userStore.firebase_id,
-        email: userStore.email,
-        artist: selectedArtist.value,
-        region: region.value.map((r) => indexToCountry[r]),
-        platform: platform.value.map((i) => platforms[i].name),
-        budget: budget.value,
-        // post: post.value,
-      });
-    }
-
-    const submitCampaign = async () => {
-      try {
-        const data = {
-          firebase_id: userStore.firebase_id,
-          email: userStore.email,
-          artist_id: selectedArtist.value.id,
-          artist_en_name: selectedArtist.value.english_name,
-          artist_kr_name: selectedArtist.value.korean_name,
-          region: region.value.map((r) => indexToCountry[r]),
-          platform: platform.value.map((i) => platforms[i].name),
+    const record = proposalType.value === 'offline'
+      ? { step: step.value, offline: offlineDraft.value }
+      : {
+          step: step.value,
+          region: selectedRegions.value,
+          platform: selectedPlatforms.value,
           budget: budget.value,
           info: post.value,
-          status: campaign_init_status
+          hashtagInput: hashtagInput.value,
         }
-        // console.log("selectedArtist:", selectedArtist.value)
-        console.log("cp: ", data)
-        const res = await axios.post(
-            "/campaign/v1/create",
-            data,
-            {
-              headers: {
-                "Content-Type": "application/json"
-              }
-            }
-        )
-        // created success
-        snackbar.value.text = "Campaign created successfully!";
-        snackbar.value.color = "green";
-        snackbar.value.show = true;
-
-        setTimeout(() => {
-          router.push("/campaign/posts");
-        }, 2000);
-      } catch (err) {
-        // create failed
-        snackbar.value.text = "Failed to create campaign!";
-        snackbar.value.color = "red";
-        snackbar.value.show = true;
-      }
-    }
+    if (storeDraft(key, record)) draftStatus.value = 'saved'
+  },
+  { deep: true, flush: 'sync' },
+)
 
 </script>
 
 <template>
-    <v-container
-        fluid
-        :class="['fill-height', 'align-start', 'bg-grey-lighten-4', 'py-10']">
-        <v-card
-        :class="['bg-grey-lighten-4', 'w-full']"
-        flat
+  <div class="proposal-page">
+    <div class="proposal-shell">
+      <header class="proposal-header">
+        <v-btn
+          to="/campaign/posts"
+          :disabled="isSubmitting"
+          prepend-icon="mdi-arrow-left"
+          variant="text"
+          class="proposal-back text-none"
         >
-        <v-card-title class="my-5">
-          <span class="text-h4">
-            {{ $t('campaign.create_your_post') }}
-          </span>
-        </v-card-title>
-        <v-card-text>
-        <v-expansion-panels  mandatory  v-model="state" >
-          <!--  artist panel  -->
-          <v-expansion-panel value="artist" class="mb-5">
-            <v-expansion-panel-title v-slot="{ expanded }">
-              <v-row no-gutters class="items-center">
-                <v-col class="d-flex justify-start" cols="12" lg="4">
-                  <span class="text-2xl font-medium">
-                    {{ $t('campaign.select_artist') }}
-                  </span>
-                </v-col>
-                <v-col
-                  class="items-center lg:block hidden"
-                  cols="8"
+          {{ t('campaign.back_to_proposals', 'Back to proposals') }}
+        </v-btn>
+        <h1>{{ t('menu.campaign_propose', 'Propose Campaign') }}</h1>
+        <p v-if="draftStatus && !submitted" class="draft-status" role="status">
+          <v-icon :icon="draftStatus === 'unavailable' ? 'mdi-alert-outline' : 'mdi-content-save-outline'" size="18" aria-hidden="true" />
+          <span v-if="draftStatus === 'unavailable'">{{ t('campaign.draft_unavailable', 'This browser cannot save the draft.') }}</span>
+          <span v-else-if="draftStatus === 'restored'">{{ t('campaign.draft_restored', 'Draft restored from this device.') }}</span>
+          <span v-else>{{ t('campaign.draft_saved', 'Draft saved on this device.') }}</span>
+        </p>
+      </header>
+
+      <nav v-if="proposalType && !submitted" class="proposal-progress" :aria-label="t('campaign.proposal_progress', 'Proposal progress')">
+        <p class="progress-mobile">
+          {{ t('campaign.step_count', { current: currentIndex + 1, total: steps.length }, 'Step {current} of {total}') }}
+        </p>
+        <ol>
+          <li v-for="(item, index) in steps" :key="item.id">
+            <button
+              type="button"
+              class="progress-step"
+              :class="{ 'progress-step--active': index === currentIndex }"
+              :aria-current="index === currentIndex ? 'step' : undefined"
+              :disabled="index >= currentIndex || isSubmitting"
+              @click="goBack(index)"
+            >
+              <span class="progress-marker" aria-hidden="true">
+                <v-icon v-if="index < currentIndex" icon="mdi-check" size="16" />
+                <span v-else>{{ index + 1 }}</span>
+              </span>
+              <span>{{ stepTitle(item) }}</span>
+            </button>
+          </li>
+        </ol>
+      </nav>
+
+      <div class="proposal-grid" :class="{ 'proposal-grid--single': isReview || submitted }">
+        <section class="proposal-panel" aria-labelledby="proposal-step-heading">
+          <header class="panel-heading">
+            <span class="heading-icon" aria-hidden="true">
+              <v-icon :icon="submitted ? 'mdi-check' : currentStep.icon" size="22" />
+            </span>
+            <h2 id="proposal-step-heading" ref="stepHeading" tabindex="-1">
+              {{ submitted ? t('campaign.proposal_submitted', 'Proposal submitted') : stepTitle(currentStep) }}
+            </h2>
+          </header>
+
+          <div v-if="submitted" class="panel-body">
+            <v-btn to="/campaign/posts" color="indigo-darken-2" class="text-none">
+              {{ t('campaign.back_to_proposals', 'Back to proposals') }}
+            </v-btn>
+          </div>
+
+          <form v-else-if="step !== 'offline'" novalidate @submit.prevent="advance">
+            <div class="panel-body">
+              <template v-if="step === 'artist'">
+                <v-select
+                  v-model="selectedArtist"
+                  :items="followedArtists"
+                  item-title="english_name"
+                  item-value="id"
+                  :item-props="artistOptionProps"
+                  :label="t('campaign.artist')"
+                  :no-data-text="t('campaign.no_followed_artists', 'No followed artists yet. Follow an artist to start a proposal.')"
+                  :disabled="isSubmitting"
+                  variant="outlined"
+                  hide-details="auto"
+                  return-object
                 >
-                  <v-fade-transition >
-                    <span
-                      v-if="!expanded && selectedArtist"
-                      key="1"
-                      class="text-lg font-medium capitalize"
-                    >
-                      {{ selectedArtist.english_name }} ({{ selectedArtist.korean_name }})
-                    </span>
-                  </v-fade-transition>
-                </v-col>
-              </v-row>
-            </v-expansion-panel-title>
-            <v-expansion-panel-text>
-              <v-item-group v-model="selectedArtist" :disabled="offlineSubmitting">
-                <v-container class="max-w-screen-md grid md:grid-cols-4 grid-cols-2 gap-5">
-                    <div
-                      v-for="(artist, i) in followedArtists"
-                      :key="artist.id || i"
-                      class="flex justify-center items-center"
-                    >
-                      <v-item v-slot="{ isSelected, toggle }" :value="artist">
-                        <v-card
-                          :color="'#FFFFFF'"
-                          flat
-                          class="flex align-center transition-all rounded-lg border-2"
-                          :class="isSelected ? ' border-black' : 'border-neutral-200'"
-                          height="110"
-                          width="100"
-                          @click="toggle"
-                        >
-                          <v-scroll-y-transition>
-                            <div
-                              class="flex-grow-1 text-center flex flex-col items-center justify-center"
-                            >
-                              <v-img
-                                :src="artist.image"
-                                height="50"
-                                width="50"
-                                class="rounded-full object-cover"
-                              ></v-img>
-                              <div class="text-xs font-medium text-center mt-2">
-                                {{ artist.english_name }}
-                              </div>
-                              <div class="text-[11px] text-gray-500 text-center">
-                                {{ artist.korean_name }}
-                              </div>
-                            </div>
-
-                          </v-scroll-y-transition>
-                        </v-card>
-                      </v-item>
+                  <template #selection>
+                    <div v-if="selectedArtist" class="artist-identity">
+                      <v-avatar
+                        size="36"
+                        :image="selectedArtist.image || undefined"
+                        :icon="selectedArtist.image ? undefined : 'mdi-account'"
+                        color="indigo-lighten-5"
+                      />
+                      <div class="artist-names">
+                        <strong>{{ selectedArtist.english_name }}</strong>
+                        <small v-if="selectedArtist.korean_name">{{ selectedArtist.korean_name }}</small>
+                      </div>
                     </div>
-                </v-container>
-              </v-item-group>
+                  </template>
+                </v-select>
 
-              <v-radio-group
-                v-if="selectedArtist?.id"
-                v-model="proposalType"
-                :disabled="offlineSubmitting"
-                class="mx-auto mt-6 max-w-screen-md"
-                label="Proposal type"
+                <v-alert v-if="!followedArtists.length" type="info" variant="tonal" class="mt-4">
+                  {{ t('campaign.no_followed_artists', 'No followed artists yet. Follow an artist to start a proposal.') }}
+                </v-alert>
+
+                <fieldset v-if="selectedArtist" class="choice-fieldset type-fieldset" :disabled="isSubmitting">
+                  <legend>{{ t('campaign.proposal_type', 'Proposal type') }}</legend>
+                  <div class="type-grid">
+                    <label v-for="option in proposalTypes" :key="option.value" class="proposal-choice">
+                      <input v-model="proposalType" type="radio" name="proposal-type" :value="option.value" />
+                      <span class="choice-icon" aria-hidden="true"><v-icon :icon="option.icon" size="20" /></span>
+                      <span class="choice-copy">
+                        <strong>{{ t(`campaign.proposal_${option.value}`, option.title) }}</strong>
+                        <small>{{ t(`campaign.proposal_${option.value}_description`, option.description) }}</small>
+                      </span>
+                    </label>
+                  </div>
+                </fieldset>
+              </template>
+
+              <v-select
+                v-else-if="step === 'region'"
+                v-model="selectedRegions"
+                :items="regionOptions"
+                :label="t('campaign.regions', 'Regions')"
+                :error-messages="attempted && validation.region ? [validation.region] : []"
+                :disabled="isSubmitting"
+                variant="outlined"
+                hide-details="auto"
+                multiple
+                chips
+                closable-chips
               >
-                <v-radio value="online" label="Propose Online Campaign" />
-                <v-radio value="offline" label="Propose Offline Event" />
-              </v-radio-group>
+                <template #subheader="{ props: heading }">
+                  <v-list-subheader :title="heading.title" />
+                </template>
 
-              <div class="flex justify-center items-center gap-10 my-5">
-                <div class="flex justify-center items-center">
-                  <v-btn color='black'
-                  class="w-32 text-none rounded-pill text-white"
-                  :disabled="!selectedArtist?.id || !proposalType || offlineSubmitting"
-                  @click="continueProposal">
-                    <span class="font-medium">
-                      {{ $t('campaign.next') }}
-                    </span>
-                  </v-btn>
+                <template #item="{ props: itemProps, item }">
+                  <v-list-subheader v-if="item.raw?.type === 'subheader'" :title="item.title" />
+                  <v-list-item v-else v-bind="itemProps" role="option">
+                    <template #prepend="{ isSelected }">
+                      <v-checkbox-btn
+                        :model-value="isSelected"
+                        :ripple="false"
+                        tabindex="-1"
+                        aria-hidden="true"
+                        @click.prevent
+                      />
+                      <Campaign_RegionFlag :country="item.value" class="me-2" />
+                    </template>
+                  </v-list-item>
+                </template>
+
+                <template #chip="{ props: chipProps, item }">
+                  <v-chip v-bind="chipProps" :text="item.title">
+                    <template #prepend>
+                      <Campaign_RegionFlag :country="item.value" class="me-2" />
+                    </template>
+                  </v-chip>
+                </template>
+              </v-select>
+
+              <fieldset v-else-if="step === 'platform'" class="choice-fieldset">
+                <legend class="sr-only">{{ t('campaign.select_platform') }}</legend>
+                <div class="option-grid">
+                  <label v-for="platform in platforms" :key="platform.name" class="proposal-choice option-choice">
+                    <input v-model="selectedPlatforms" type="checkbox" :value="platform.name" />
+                    <img :src="platform.icon" alt="" width="20" height="20" />
+                    <span>{{ translateOption('sns', platform.name) }}</span>
+                  </label>
                 </div>
-              </div>
-            </v-expansion-panel-text>
-          </v-expansion-panel>
+              </fieldset>
 
-          <v-expansion-panel v-if="selectedArtist?.id && proposalType === 'offline'" value="offline" class="mb-5">
-            <v-expansion-panel-title>
-              <span class="text-2xl font-medium">Offline event details</span>
-            </v-expansion-panel-title>
-            <v-expansion-panel-text>
-              <Campaign_OfflineProposalForm
-                v-model="offlineDraft"
-                :artist-id="selectedArtist.id"
-                @back="changeState('artist')"
-                @submitting="offlineSubmitting = $event"
-                @submitted="router.push('/campaign/posts')"
+              <v-select
+                v-else-if="step === 'budget'"
+                v-model="budget"
+                :items="budgetOptions"
+                :label="t('campaign.enter_your_budget')"
+                variant="outlined"
+                hide-details="auto"
               />
-            </v-expansion-panel-text>
-          </v-expansion-panel>
 
-          <template v-if="selectedArtist?.id && proposalType === 'online'">
-          <!--  region panel  -->
-          <v-expansion-panel value="region" class="mb-5">
-            <!--  selected value  -->
-            <v-expansion-panel-title v-slot="{ expanded }">
-              <v-row no-gutters class="items-center">
-                <v-col class="d-flex justify-start" cols="12" lg="4">
-                  <span class="text-2xl font-medium">
-                    {{ $t('campaign.select_region') }}
-                  </span>
-                </v-col>
-                <v-col
-                  class="items-center lg:block hidden"
-                  cols="8"
-                >
-                  <v-fade-transition >
-                    <span
-                      v-if="!expanded"
-                      key="1"
-                      class="text-lg font-medium capitalize"
-                    >
-                      {{ region == '' ? '' : region.map((r) => $t(`country.${indexToCountry[r]?.toLowerCase().replace(/\s+/g, '_')}`)).join(' | ') }}
-                    </span>
-                  </v-fade-transition>
-                </v-col>
-              </v-row>
-            </v-expansion-panel-title>
-            <!-- selected options -->
-            <v-expansion-panel-text >
-              <v-item-group multiple v-model="region">
-                <v-container class="max-w-screen-md">
-                  <v-row>
-                    <v-row v-for="(reg, i) in Object.keys(regions)" :key="i" class="mb-5">
-                      <v-col md="2" cols="12">
-                        <span class="text-xl font-medium">
-                          {{ $t(`country.${reg.toLowerCase().replace(/\s+/g, '_')}`) }}
-                        </span>
-                      </v-col>
-                      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
-                          <v-col
-                            v-for="(_country, j) in regions[reg]"
-                            :key="j"
-                          >
-                            <v-item v-slot="{ isSelected, toggle }">
-                              <v-card
-                                flat
-                                class="d-flex align-center transition-all rounded-lg border-2 "
-                                :class="isSelected ? ' border-black' : 'border-neutral-200'"
-                                height="50"
-                                width="120"
-                                @click="toggle"
-                              >
-                                <v-scroll-y-transition>
-                                  <div
-                                    class="flex-grow-1 text-center text-md font-medium"
-                                  >
-                                    {{ $t(`country.${_country.toLowerCase().replace(/\s+/g, '_')}`) }}
-                                  </div>
-                                </v-scroll-y-transition>
-                              </v-card>
-                            </v-item>
-                          </v-col>
-                        </div>
-                    </v-row>
-                  </v-row>
-                </v-container>
-              </v-item-group>
-              <div class="flex justify-center items-center gap-10 my-5">
-                <div class="flex justify-center items-center">
-                  <v-btn
-                      variant="outlined"
-                      color='black'
-                      class="w-32 text-none rounded-pill"
-                      @click="() => changeState('artist')">
-                    <span class="font-medium">
-                      {{ $t('campaign.previous') }}
-                    </span>
-                  </v-btn>
-                </div>
-                <div class="my-5 flex justify-center items-center">
-                  <v-btn color='black'
-                         class="w-32 text-none rounded-pill text-white"
-                         @click="() => changeState('platform')">
-                  <span class="font-medium">
-                    {{ $t('campaign.next') }}
-                  </span>
-                  </v-btn>
-                </div>
-              </div>
-            </v-expansion-panel-text>
-          </v-expansion-panel>
-          <!--  platform panel  -->
-          <v-expansion-panel value="platform" class="mb-5" >
-            <v-expansion-panel-title v-slot="{ expanded }">
-              <v-row no-gutters class="items-center">
-                <v-col class="d-flex justify-start" cols="12" lg="4">
-                  <span class="text-2xl font-medium">
-                    {{ $t('campaign.select_platform') }}
-                  </span>
-                </v-col>
-                <v-col
-                  class="items-center lg:block hidden"
-                  cols="8"
-                >
-                  <v-fade-transition >
-                    <span
-                      v-if="!expanded"
-                      key="1"
-                      class="text-lg font-medium capitalize"
-                    >
-                      {{ platform == '' ? '' : platform.map((i) => $t(`sns.${platforms[i]?.name?.toLowerCase().replace(/\s+/g, '_')}`)).join(' | ') }}
-                    </span>
-                  </v-fade-transition>
-                </v-col>
-              </v-row>
-            </v-expansion-panel-title>
-            <v-expansion-panel-text>
-              <v-item-group multiple v-model="platform">
-                <v-container class="max-w-screen-md grid md:grid-cols-4 grid-cols-2 gap-5">
-                    <div
-                      v-for="(p, i) in platforms"
-                      :key="i"
-                      class="flex justify-center items-center"
-                    >
-                      <v-item v-slot="{ isSelected, toggle }">
-                        <v-card
-                          :color="'#FFFFFF'"
-                          flat
-                          class="flex align-center transition-all rounded-lg border-2 "
-                          :class="isSelected ? ' border-black' : 'border-neutral-200'"
-                          height="80"
-                          width="80"
-                          @click="toggle"
-                        >
-                          <v-scroll-y-transition>
-                            <div
-                              class="flex-grow-1 text-center"
-                            >
-                              <v-img
-                                :src="p.icon"
-                                height="30"
-                              ></v-img>
-                              <div className="text-xs font-normal mt-2">
-                                {{ $t(`sns.${p.name?.toLowerCase().replace(/\s+/g, '_')}`) }}
-                              </div>
-                            </div>
-
-                          </v-scroll-y-transition>
-                        </v-card>
-                      </v-item>
-                    </div>
-                </v-container>
-              </v-item-group>
-              <div class="flex justify-center items-center gap-10 my-5">
-                <div class="flex justify-center items-center">
-                  <v-btn
-                  variant="outlined"
-                  color='black'
-                  class="w-32 text-none rounded-pill"
-                  @click="() => changeState('region')">
-                    <span class="font-medium">
-                      {{ $t('campaign.previous') }}
-                    </span>
-                  </v-btn>
-                </div>
-                <div class="flex justify-center items-center">
-                  <v-btn color='black'
-                  class="w-32 text-none rounded-pill text-white"
-                  @click="() => changeState('budget')">
-                    <span class="font-medium">
-                      {{ $t('campaign.next') }}
-                    </span>
-                  </v-btn>
-                </div>
-              </div>
-            </v-expansion-panel-text>
-          </v-expansion-panel>
-          <!--  budget panel  -->
-          <v-expansion-panel value="budget" class="mb-5" >
-            <v-expansion-panel-title v-slot="{ expanded }">
-              <v-row no-gutters class="items-center">
-                <v-col class="d-flex justify-start" cols="12" lg="4">
-                  <span class="text-2xl font-medium">
-                    {{ $t('campaign.budget') }}
-                  </span>
-                </v-col>
-                <v-col
-                  class="items-center lg:block hidden"
-                  cols="8"
-                >
-                  <v-fade-transition >
-                    <span
-                      v-if="!expanded"
-                      key="1"
-                      class="text-lg font-medium capitalize"
-                    >
-                      {{ budget }}
-                    </span>
-                  </v-fade-transition>
-                </v-col>
-              </v-row>
-
-            </v-expansion-panel-title>
-            <v-expansion-panel-text>
-              <v-container class="max-w-screen-md">
-                <div class="text-xl font-medium text-center mb-5">
-                  {{ $t("campaign.enter_your_budget") }}
-                </div>
-                <v-row>
-                  <v-col cols="12">
-                    <v-select
-                      class="mx-auto font-sans"
-                      bg-color="#FFFFFF"
-                      :minWidth="200"
-                      :maxWidth="300"
-                      label="Budget"
-                      :items="budgetRange"
-                      variant="outlined"
-                      rounded
-                      single-line
-                      density="compact"
-                      v-model="budget"
-                      ></v-select>
-                  </v-col>
-                </v-row>
-              </v-container>
-              <div class="flex my-5 justify-center items-center gap-10">
-
-                  <v-btn
-                  variant="outlined"
-                  color='black'
-                  class="w-32 text-none rounded-pill"
-                  @click="() => changeState('platform')">
-                    <span class="font-medium">
-                      {{ $t('campaign.previous') }}
-                    </span>
-                  </v-btn>
-
-                  <v-btn color='black'
-                  class="w-32 text-none rounded-pill text-white"
-                  @click="() => changeState('post')">
-                    <span class="font-medium">
-                      {{ $t('campaign.next') }}
-                    </span>
-                  </v-btn>
-
-              </div>
-
-            </v-expansion-panel-text>
-          </v-expansion-panel>
-          <!--  post panel  -->
-          <v-expansion-panel value="post" class="mb-5" >
-            <v-expansion-panel-title v-slot="{ expanded }">
-              <v-row no-gutters class="items-center">
-                <v-col class="d-flex justify-start" cols="12" lg="4">
-                  <span class="text-2xl font-medium">
-                    {{ $t('campaign.post') }}
-                  </span>
-                </v-col>
-              </v-row>
-            </v-expansion-panel-title>
-            <v-expansion-panel-text>
-              <v-container class="max-w-screen-md">
-                <div class="text-xl font-medium mb-1">
-                  {{ $t('campaign.title') }}
-                </div>
+              <div v-else-if="step === 'post'" class="post-fields">
                 <v-text-field
                   v-model="post.title"
+                  :label="t('campaign.title')"
+                  :error-messages="attempted && validation.title ? [validation.title] : []"
                   variant="outlined"
-                  rounded="xl"
-                  dense
-                  placeholder="Title"
-                  :rules="[v => !!v || 'Post title is required']"
-                ></v-text-field>
-                <div class="text-xl font-medium mb-1">
-                  {{ $t('campaign.description') }}
-                </div>
-                <v-text-field
+                  hide-details="auto"
+                />
+                <v-textarea
                   v-model="post.description"
+                  :label="t('campaign.description')"
+                  :error-messages="attempted && validation.description ? [validation.description] : []"
                   variant="outlined"
-                  rounded="xl"
-                  dense
-                  placeholder="Description"
-                  :rules="[v => !!v || 'Post description is required']"
-                ></v-text-field>
-                <div class="text-xl font-medium mb-1">
-                  {{ $t('campaign.hashtags') }}
-                </div>
-<!--                <v-textarea-->
-<!--                    v-model="post.hashtag"-->
-<!--                    variant="outlined"-->
-<!--                    rounded="xl"-->
-<!--                    rows="3"-->
-<!--                    dense-->
-<!--                    placeholder="Hashtags you want to include in your posts/reels"-->
-<!--                    :rules="[v => !!v || 'Hashtags are required']"-->
-<!--                ></v-textarea>-->
+                  rows="3"
+                  auto-grow
+                  hide-details="auto"
+                />
                 <v-combobox
-                    v-model="post.hashtag"
-                    variant="outlined"
-                    rounded="xl"
-                    multiple
-                    chips
-                    deletable-chips
-                    clearable
-                    placeholder="Press Enter to add hashtag"
-                    :rules="[v => v.length > 0 || 'At least one hashtag required']"
-                    @keydown.enter.prevent="addHashtag"
-                ></v-combobox>
-<!--                <div class="text-xl font-medium mb-1">-->
-<!--                  {{ $t('Content') }}-->
-<!--                </div>-->
-<!--                <v-textarea-->
-<!--                  v-model="post.text"-->
-<!--                  variant="outlined"-->
-<!--                  rounded="xl"-->
-<!--                  rows="3"-->
-<!--                  dense-->
-<!--                  placeholder="What is on your mind?"-->
-<!--                  :rules="[v => !!v || 'Post text is required']"-->
-<!--                ></v-textarea>-->
-                <div class="text-xl font-medium mb-1">
-                  {{ $t('campaign.url') }}
-                </div>
+                  v-model:search="hashtagInput"
+                  :model-value="post.hashtag"
+                  :label="t('campaign.hashtags')"
+                  :hint="t('campaign.hashtag_hint', 'Press Enter to add a hashtag.')"
+                  :error-messages="attempted && validation.hashtag ? [validation.hashtag] : []"
+                  :return-object="false"
+                  variant="outlined"
+                  multiple
+                  chips
+                  closable-chips
+                  persistent-hint
+                  @update:model-value="setHashtags"
+                />
                 <v-text-field
                   v-model="post.url"
-                  variant="outlined"
-                  rounded="xl"
-                  dense
+                  :label="t('campaign.url_optional', 'Link (optional)')"
+                  :error-messages="attempted && validation.url ? [validation.url] : []"
                   prepend-inner-icon="mdi-link"
-                  placeholder="Are there any links you’d like to share with us, for example cloud folders?"
-                ></v-text-field>
-<!--                <v-file-input-->
-<!--                  v-model="post.file"-->
-<!--                  dense-->
-<!--                  class="mt-5"-->
-<!--                  variant="outlined"-->
-<!--                  rounded="xl"-->
-<!--                  prepend-inner-icon="mdi-paperclip"-->
-<!--                  prepend-icon=""-->
-<!--                  placeholder="Upload file"-->
-<!--                  label="Attached file"-->
-<!--                ></v-file-input>-->
-              </v-container>
-              <div class="my-5 flex justify-center items-center gap-10">
-                <v-btn
-                variant="outlined"
-                color='black'
-                class="w-32 text-none rounded-pill"
-                @click="() => changeState('budget')">
-                  <span class="font-medium">
-                    {{ $t('campaign.previous') }}
-                  </span>
-                </v-btn>
-
-                <v-btn color='black'
-                class="w-32 text-none rounded-pill text-white"
-                @click="() => changeState('complete')">
-                  <span class="font-medium">
-                    {{ $t('campaign.next') }}
-                  </span>
-                </v-btn>
-              </div>
-
-            </v-expansion-panel-text>
-          </v-expansion-panel>
-          <!--  complete panel  -->
-          <v-expansion-panel value="complete" class="mb-5" >
-            <v-expansion-panel-title v-slot="{ expanded }">
-              <v-row no-gutters class="items-center">
-                <v-col class="d-flex justify-start" cols="4">
-                  <span class="text-h5">
-                    {{ $t('campaign.complete') }}
-                  </span>
-                </v-col>
-              </v-row>
-            </v-expansion-panel-title>
-            <v-expansion-panel-text>
-              <!-- Review all selected data -->
-              <v-container class="max-w-screen-md">
-                <p class="text-3xl font-medium my-5">
-                  {{ $t('campaign.details') }}
-                </p>
-                <div class="grid lg:grid-cols-4 grid-flow-cols-1 gap-3">
-                  <span className="text-lg text-gray-500 col-span-1">
-                    <div class="flex items-center gap-2">
-                      <Box class="size-4"/>
-                      {{ $t('campaign.artist') }}
-                    </div>
-                  </span>
-                  <span class="text-lg col-span-3">
-                        {{ selectedArtist.english_name }} ({{ selectedArtist.korean_name }})
-                  </span>
-                  <span className="text-lg text-gray-500 col-span-1">
-                    <div class="flex items-center gap-2">
-                      <Globe class="size-4"/>
-                      {{ $t('campaign.regions') }}
-                    </div>
-                  </span>
-                  <span class="text-lg col-span-3">
-                        {{ region.map((r) => $t(indexToCountry[r])).join(', ') || $t('') }}
-                  </span>
-                  <span className="text-lg text-gray-500 col-span-1">
-                    <div class="flex items-center gap-2">
-                      <Share2 class="size-4"/>
-                      {{ $t('campaign.platforms') }}
-                    </div>
-                  </span>
-                  <span class="text-lg col-span-3">
-                      {{ platform.map((i) => $t(platforms[i].name)).join(', ') || $t('') }}
-                  </span>
-                  <span className="text-lg text-gray-500 col-span-1">
-                    <div class="flex items-center gap-2">
-                      <DollarSign class="size-4"/>
-                      {{ $t('campaign.budget') }}
-                    </div>
-                  </span>
-                  <span class="text-lg col-span-3">
-                      {{ budget || $t('') }}
-                  </span>
-                </div>
-
-                <p class="text-3xl font-medium mb-5 mt-7">
-                  {{ $t('campaign.post') }}
-                </p>
-                <div class="grid lg:grid-cols-4 grid-flow-cols-1 gap-3">
-                  <span className="text-lg text-gray-500 col-span-1">
-                    <div class="flex items-center gap-2">
-                      <Clipboard class="size-4"/>
-                      {{ $t('campaign.title') }}
-                    </div>
-                  </span>
-                  <span class="text-lg col-span-4">
-                    {{ post.title || $t('') }}
-                  </span>
-                  <span className="text-lg text-gray-500 col-span-1">
-                    <div class="flex items-center gap-2">
-                      <Captions class="size-4"/>
-                      {{ $t('campaign.description') }}
-                    </div>
-                  </span>
-                  <span class="text-lg col-span-4">
-                    {{ post.description || $t('') }}
-                  </span>
-                  <span className="text-lg text-gray-500 col-span-1">
-                    <div class="flex items-center gap-2">
-                      <Captions class="size-4"/>
-                      {{ $t('campaign.hashtags') }}
-                    </div>
-                  </span>
-                  <span class="text-lg col-span-4">
-                    {{ post.hashtag || $t('') }}
-                  </span>
-                  <span className="text-lg text-gray-500 col-span-1">
-                    <div class="flex items-center gap-2">
-                      <Link class="size-4"/>
-                      {{ $t('campaign.url') }}
-                    </div>
-                  </span>
-                  <span class="text-lg col-span-4">
-                    <span v-if="post.url" @click="handleVisit" class="cursor-pointer hover:underline">
-                      {{ post.url }}
-                    </span>
-                    <span class="text-lg" v-else>
-                      {{ $t('') }}
-                    </span>
-                  </span>
-<!--                  <span className="text-lg text-gray-500 col-span-1">-->
-<!--                    <div class="flex items-center gap-2">-->
-<!--                      <File class="size-4"/>-->
-<!--                      {{ $t('File') }}-->
-<!--                    </div>-->
-<!--                  </span> -->
-<!--                  <span class="text-lg col-span-4">-->
-<!--                    {{ post.file ? post.file.name : $t('') }}-->
-<!--                  </span>-->
-<!--                  <span className="text-lg text-gray-500 mt-2">-->
-<!--                    <div class="flex items-center gap-2">-->
-<!--                      <FileTextIcon class="size-4"/>-->
-<!--                      {{ $t('Content') }}-->
-<!--                    </div>-->
-<!--                  </span> -->
-<!--                  <v-textarea rows="2" rounded="xl" auto-grow variant="outlined" :model-value="post.text || $t('')" class="text-lg col-span-5" readonly>-->
-<!--                  </v-textarea>-->
-
-                </div>
-              </v-container>
-
-              <div class="flex justify-center items-center gap-10">
-
-                <div class="my-5 flex
-                justify-center items-center gap-10">
-                  <v-btn
                   variant="outlined"
-                  color='black'
-                  class="w-32 text-none rounded-pill "
-                  @click="() => changeState('post')">
-                    <span class="font-medium">
-                      {{ $t('campaign.previous') }}
-                    </span>
-                  </v-btn>
-                  <v-btn color='black'
-                    class="w-32 text-none rounded-pill text-white"
-                    @click="submitCampaign"
-                    :loading="loading"
-                  >
-                    <span v-if="!loading" class="font-medium">
-                      {{ $t('campaign.submit') }}
-                    </span>
-                  </v-btn>
-                </div>
+                  hide-details="auto"
+                />
               </div>
-            </v-expansion-panel-text>
-          </v-expansion-panel>
 
-          </template>
-        </v-expansion-panels>
-        </v-card-text>
+              <div v-else-if="isReview" class="review-details">
+                <dl>
+                  <div>
+                    <dt>{{ t('campaign.artist') }}</dt>
+                    <dd>{{ selectedArtist?.english_name }} <span v-if="selectedArtist?.korean_name">· {{ selectedArtist.korean_name }}</span></dd>
+                  </div>
+                  <div v-for="row in summaryRows" :key="row.label">
+                    <dt>{{ row.label }}</dt>
+                    <dd v-if="row.countries" class="summary-regions">
+                      <span v-for="country in row.countries" :key="country">
+                        <Campaign_RegionFlag :country="country" />
+                        {{ translateOption('country', country) }}
+                      </span>
+                    </dd>
+                    <dd v-else>{{ row.value }}</dd>
+                  </div>
+                  <div>
+                    <dt>{{ t('campaign.title') }}</dt>
+                    <dd>{{ post.title }}</dd>
+                  </div>
+                  <div>
+                    <dt>{{ t('campaign.description') }}</dt>
+                    <dd class="preserve-lines">{{ post.description }}</dd>
+                  </div>
+                  <div>
+                    <dt>{{ t('campaign.hashtags') }}</dt>
+                    <dd>{{ post.hashtag.join(' · ') }}</dd>
+                  </div>
+                  <div v-if="normalizedUrl">
+                    <dt>{{ t('campaign.url') }}</dt>
+                    <dd><a :href="normalizedUrl" target="_blank" rel="noopener noreferrer">{{ normalizedUrl }}</a></dd>
+                  </div>
+                </dl>
+              </div>
 
-      </v-card>
-      <v-snackbar
-          v-model="snackbar.show"
-          :timeout="5000"
-          :color="snackbar.color"
-          class="text-white"
-          location="top"
-      >
-        {{ snackbar.text }}
-      </v-snackbar>
-    </v-container>
+              <v-alert
+                v-if="attempted && step !== 'post' && step !== 'region' && stepError(step)"
+                type="warning"
+                variant="tonal"
+                class="mt-4"
+              >
+                {{ stepError(step) }}
+              </v-alert>
+              <v-alert v-if="isReview && submitError" type="error" variant="tonal" class="mt-4">
+                {{ submitError }}
+              </v-alert>
+            </div>
+
+            <footer class="panel-actions">
+              <v-btn
+                v-if="currentIndex > 0"
+                type="button"
+                variant="outlined"
+                class="text-none"
+                :disabled="isSubmitting"
+                @click="goBack()"
+              >
+                {{ t('campaign.previous') }}
+              </v-btn>
+              <v-btn
+                type="submit"
+                color="indigo-darken-2"
+                class="action-primary text-none"
+                :append-icon="isReview ? undefined : 'mdi-arrow-right'"
+                :loading="onlineSubmitting"
+                :disabled="isSubmitting || !followedArtists.length"
+              >
+                {{ isReview ? t('campaign.submit') : t('campaign.next') }}
+              </v-btn>
+            </footer>
+          </form>
+
+          <div v-if="!submitted && step === 'offline' && selectedArtist" class="panel-body">
+            <Campaign_OfflineProposalForm
+              v-model="offlineDraft"
+              :region-groups="campaignRegions"
+              :artist-id="selectedArtist.id"
+              @back="goBack()"
+              @submitting="offlineSubmitting = $event"
+              @submitted="returnToProposals"
+            />
+          </div>
+        </section>
+
+        <aside v-if="!isReview && !submitted" class="proposal-summary" aria-labelledby="proposal-summary-heading">
+          <h2 id="proposal-summary-heading">{{ t('campaign.summary', 'Proposal summary') }}</h2>
+          <div v-if="selectedArtist" class="artist-identity summary-artist">
+            <v-avatar
+              size="40"
+              :image="selectedArtist.image || undefined"
+              :icon="selectedArtist.image ? undefined : 'mdi-account'"
+              color="indigo-lighten-5"
+            />
+            <div class="artist-names">
+              <strong>{{ selectedArtist.english_name }}</strong>
+              <small v-if="selectedArtist.korean_name">{{ selectedArtist.korean_name }}</small>
+            </div>
+          </div>
+          <p v-else class="summary-placeholder">{{ t('campaign.select_artist') }}</p>
+
+          <dl v-if="activeType">
+            <div>
+              <dt>{{ t('campaign.proposal_type', 'Proposal type') }}</dt>
+              <dd>{{ t(`campaign.proposal_${activeType.value}`, activeType.title) }}</dd>
+            </div>
+            <div v-for="row in summaryRows.filter(({ countries, value }) => countries ? countries.length : value !== '' && value != null)" :key="row.label">
+              <dt>{{ row.label }}</dt>
+              <dd v-if="row.countries" class="summary-regions">
+                <span v-for="country in row.countries" :key="country">
+                  <Campaign_RegionFlag :country="country" />
+                  {{ translateOption('country', country) }}
+                </span>
+              </dd>
+              <dd v-else>{{ row.value }}</dd>
+            </div>
+          </dl>
+        </aside>
+      </div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
-  .hover\:force-rounded-xl:hover {
-    border-radius: 1.5rem !important;
-    /* transform: scale(1.1); */
+.proposal-page {
+  --proposal-border: rgba(var(--v-theme-on-surface), 0.12);
+  --proposal-muted: rgba(var(--v-theme-on-surface), 0.72);
+  --proposal-accent: #4f46e5;
+  --proposal-tint: rgba(99, 102, 241, 0.11);
+  min-height: 100%;
+  padding: clamp(1rem, 3vw, 2.75rem);
+  background: rgb(var(--v-theme-background));
+  color: rgb(var(--v-theme-on-background));
+}
+
+.proposal-shell {
+  max-width: 72rem;
+  margin-inline: auto;
+}
+
+.proposal-header {
+  margin-bottom: 1.5rem;
+}
+
+.proposal-back {
+  margin-inline-start: -0.65rem;
+  color: var(--proposal-muted);
+}
+
+.proposal-header h1 {
+  margin-top: 0.5rem;
+  font-size: clamp(1.8rem, 4vw, 2.8rem);
+  font-weight: 750;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+
+.draft-status {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+  color: var(--proposal-muted);
+  font-size: 0.875rem;
+}
+
+.progress-mobile {
+  display: none;
+}
+
+.proposal-progress {
+  margin-bottom: 1.25rem;
+}
+
+.proposal-progress ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.5rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.progress-step {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  height: 100%;
+  min-height: 2.9rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: 0.75rem;
+  color: var(--proposal-muted);
+  font-size: 0.8125rem;
+  text-align: start;
+}
+
+.progress-step:not(:disabled):hover,
+.progress-step--active {
+  border-color: var(--proposal-border);
+  background: var(--proposal-tint);
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.progress-step:focus-visible,
+.proposal-choice:focus-within {
+  outline: 2px solid var(--proposal-accent);
+  outline-offset: 2px;
+}
+
+.progress-marker,
+.heading-icon,
+.choice-icon {
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  background: var(--proposal-tint);
+}
+
+.progress-marker {
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 50%;
+  font-weight: 650;
+}
+
+.progress-step--active .progress-marker {
+  background: var(--proposal-accent);
+  color: #fff;
+}
+
+.proposal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 0.42fr);
+  align-items: start;
+  gap: 1.25rem;
+}
+
+.proposal-grid--single {
+  grid-template-columns: minmax(0, 51rem);
+}
+
+.proposal-panel,
+.proposal-summary {
+  min-width: 0;
+  border: 1px solid var(--proposal-border);
+  border-radius: 1.25rem;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+}
+
+.panel-heading,
+.panel-body,
+.panel-actions,
+.proposal-summary {
+  padding: clamp(1rem, 2.6vw, 1.75rem);
+}
+
+.panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--proposal-border);
+}
+
+.heading-icon {
+  width: 2.65rem;
+  height: 2.65rem;
+  border-radius: 0.85rem;
+}
+
+.panel-heading h2,
+.proposal-summary h2 {
+  margin: 0;
+  font-size: 1.175rem;
+  font-weight: 720;
+}
+
+.panel-heading h2:focus {
+  outline: none;
+}
+
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  border-top: 1px solid var(--proposal-border);
+}
+
+.action-primary {
+  margin-inline-start: auto;
+}
+
+.artist-identity,
+.proposal-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.artist-identity {
+  padding-block: 0.15rem;
+}
+
+.artist-names,
+.choice-copy {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.artist-names small,
+.choice-copy small,
+.summary-placeholder {
+  margin-top: 0.25rem;
+  color: var(--proposal-muted);
+}
+
+.choice-fieldset {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+
+.choice-fieldset legend {
+  margin-bottom: 0.55rem;
+  font-weight: 650;
+}
+
+.type-fieldset {
+  margin-top: 1.4rem;
+}
+
+.type-grid,
+.option-grid,
+.post-fields {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.type-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.option-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+}
+
+.proposal-choice {
+  min-height: 3rem;
+  padding: 0.75rem;
+  border: 1px solid var(--proposal-border);
+  border-radius: 0.85rem;
+  cursor: pointer;
+}
+
+.proposal-choice:hover,
+.proposal-choice:has(input:checked) {
+  background: var(--proposal-tint);
+}
+
+.proposal-choice:has(input:checked) {
+  border-color: var(--proposal-accent);
+}
+
+.proposal-choice input {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--proposal-accent);
+}
+
+.choice-icon {
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: 0.55rem;
+}
+
+.summary-artist {
+  margin-top: 1rem;
+}
+
+.proposal-summary dl {
+  margin-top: 1rem;
+}
+
+.proposal-summary dl > div,
+.review-details dl > div {
+  padding-block: 0.75rem;
+  border-top: 1px solid var(--proposal-border);
+}
+
+.review-details dl > div:first-child {
+  padding-top: 0;
+  border: 0;
+}
+
+.proposal-summary dt,
+.review-details dt {
+  color: var(--proposal-muted);
+  font-size: 0.85rem;
+}
+
+.proposal-summary dd,
+.review-details dd {
+  margin: 0.2rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.summary-regions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.8rem;
+}
+
+.summary-regions > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.preserve-lines {
+  white-space: pre-wrap;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+@media (max-width: 760px) {
+  .proposal-progress ol {
+    display: none;
   }
+
+  .progress-mobile {
+    display: block;
+    width: fit-content;
+    margin: 0;
+    padding: 0.45rem 0.75rem;
+    border-radius: 0.75rem;
+    background: var(--proposal-tint);
+    font-size: 0.875rem;
+    font-weight: 650;
+  }
+
+  .proposal-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 510px) {
+  .type-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .panel-actions > .v-btn {
+    min-height: 44px;
+  }
+
+  .action-primary {
+    flex: 1;
+    margin-inline-start: 0;
+  }
+
+  .proposal-panel :deep(.v-field__input) {
+    font-size: 1rem;
+  }
+}
+@media (max-width: 360px) {
+  .panel-actions > .v-btn {
+    flex: 1 1 100%;
+  }
+}
 </style>

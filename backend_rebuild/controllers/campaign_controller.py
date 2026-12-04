@@ -1,7 +1,8 @@
 from models.campaign_model import Campaign
 from models.user_model import Users
 from models.artist_model import Artists
-from flask import request, jsonify, g
+from flask import current_app, request, jsonify, g
+from mongoengine import ValidationError
 from firebase_admin import auth
 import datetime
 import uuid
@@ -89,7 +90,8 @@ class CampaignController:
                 platform = data.get("platform"),
                 region = data.get("region"),
                 budget = data.get("budget"),
-                status = data.get("status"),
+                status = "submitted",
+                proposal_type = "online",
                 approved_at = None,
                 cancelled_at= None,
                 cancelled_by = None,
@@ -115,6 +117,64 @@ class CampaignController:
             }), 500
 
     @classmethod
+    def create_offline_proposal(cls):
+        firebase_id = getattr(g, "firebase_id", None)
+        if not firebase_id:
+            return jsonify({"error": "Unauthorized"}), 401
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON object is required."}), 400
+
+        artist_id = data.get("artist_id")
+        if not isinstance(artist_id, str) or not ObjectId.is_valid(artist_id):
+            return jsonify({"error": "Select a valid artist."}), 400
+
+        regions = data.get("region")
+        if (
+            not isinstance(regions, list)
+            or not regions
+            or any(not isinstance(name, str) or not name.strip() for name in regions)
+        ):
+            return jsonify({"error": "Select at least one valid region."}), 400
+
+        try:
+            details = CampaignService.build_offline_details(data)
+            user = Users.objects(firebase_id=firebase_id).first()
+            if not user:
+                return jsonify({"error": "User not found"}), 404
+
+            artist = Artists.objects(id=ObjectId(artist_id)).first()
+            if not artist:
+                return jsonify({"error": "Artist not found"}), 404
+
+            campaign = Campaign(
+                campaign_id=uuid.uuid4().hex[:8],
+                user_id=user,
+                created_at=datetime.datetime.now(datetime.timezone.utc),
+                artist_id=artist,
+                artist_en_name=artist.english_name,
+                artist_kr_name=artist.korean_name,
+                status="submitted",
+                proposal_type="offline",
+                region=list(dict.fromkeys(name.strip() for name in regions)),
+                offline_details=details,
+            )
+            campaign.save()
+        except (ValueError, ValidationError) as error:
+            return jsonify({"error": str(error)}), 400
+        except Exception:
+            current_app.logger.exception("Could not create offline campaign proposal")
+            return jsonify({"error": "Could not create the offline proposal."}), 500
+
+        return jsonify({
+            "status": "success",
+            "message": "Offline proposal created successfully",
+            "campaign_id": campaign.campaign_id,
+            "proposal_type": "offline",
+        }), 201
+
+    @classmethod
     def cancel_campaign(cls, campaign_id):
         """
         soft delete campaign
@@ -129,10 +189,6 @@ class CampaignController:
             if not user:
                 return jsonify({"error": "User not found"}), 404
 
-            data = request.get_json()
-            # print("data: ", data)
-            status = data.get("status")
-
             # find the campaign
             campaign = Campaign.objects(campaign_id=campaign_id).first()
 
@@ -141,8 +197,15 @@ class CampaignController:
             if campaign.user_id != user:
                 return jsonify({"error": "Forbidden"}), 403
 
-            if status:
-                campaign.update(status=status)
+            if campaign.status != "cancelled":
+                changed = Campaign.objects(
+                    id=campaign.id, user_id=user, status="submitted",
+                ).update_one(
+                    set__status="cancelled",
+                    set__cancelled_at=datetime.datetime.now(datetime.timezone.utc),
+                )
+                if not changed:
+                    return jsonify({"error": "Only submitted proposals can be cancelled."}), 409
 
             return jsonify({
                 "status": "success",
@@ -178,7 +241,8 @@ class CampaignController:
             campaigns = Campaign.objects(user_id=user_objId).only(
                 # keep needed fields
                 "campaign_id", "created_at", "artist_en_name", "artist_kr_name",
-                "platform", "region", "budget", "info", "status"
+                "platform", "region", "budget", "info", "status",
+                "proposal_type", "offline_details",
             ).order_by("-created_at")
             campaign = [
                 {
@@ -190,7 +254,13 @@ class CampaignController:
                     "region": c.region,
                     "budget": c.budget,
                     "info": c.info,
-                    "status": c.status} for c in campaigns
+                    "status": c.status,
+                    "proposal_type": c.proposal_type or "online",
+                    "offline_details": (
+                        convert_value(c.offline_details.to_mongo().to_dict())
+                        if c.offline_details is not None else None
+                    ),
+                } for c in campaigns
             ]
 
             return jsonify({
@@ -214,7 +284,9 @@ class CampaignController:
             if not user:
                 return jsonify({"error": "User not found"}), 404
 
-            campaign = Campaign.objects(campaign_id=campaign_id).first()
+            campaign = Campaign.objects(
+                CampaignService.online_proposals(), campaign_id=campaign_id,
+            ).first()
 
             if not campaign:
                 return jsonify({"error": "Campaign not found"}), 404
@@ -250,7 +322,9 @@ class CampaignController:
             return jsonify({"error": "User not found"}), 404
 
         try:
-            campaign = Campaign.objects(campaign_id=campaign_id).first()
+            campaign = Campaign.objects(
+                CampaignService.online_proposals(), campaign_id=campaign_id,
+            ).first()
             if not campaign:
                 return jsonify({"error": "Campaign not found"}), 404
 
@@ -304,4 +378,3 @@ class CampaignController:
                 "status": "error",
                 "err": str(e)
             }), 500
-
