@@ -17,8 +17,12 @@ import Campaign_AnalyticsView from '@/views/Campaign/Campaign_AnalyticsView.vue'
 import RegisterView from '@/views/Auth/RegisterView.vue'
 import RegisterDetailsView from '@/views/Auth/RegisterDetailsView.vue'
 import Works_Layout from '@/layouts/Works_Layout.vue'
+import Work_DramaView from '@/views/Works/Work_DramaView.vue'
 import Campaign_PostsView from '@/views/Campaign/Campaign_PostsView.vue'
 import Campaign_CreatePostView from '@/views/Campaign/Campaign_CreatePostView.vue'
+import Campaign_OfflineListView from '@/views/Campaign/Campaign_OfflineListView.vue'
+import Campaign_OfflineDetailView from '@/views/Campaign/Campaign_OfflineDetailView.vue'
+import Campaign_Layout from '@/layouts/Campaign_Layout.vue'
 import ProfileView from "@/views/Auth/ProfileView.vue";
 import ComingSoonView from "@/views/Campaign/Coming_SoonView.vue"
 import Admin_Layout from "@/layouts/Admin_Layout.vue"
@@ -78,6 +82,7 @@ const routes = [
         path: '/sns',
         name: 'Sns',
         component: SNS_Layout,
+        redirect: { name: 'Instagram' },
         meta: { requireAuth: true },
         children: [
             { path: 'instagram', name: 'Instagram', component: SNS_InstaView, meta: { requireAuth: true,}},
@@ -91,20 +96,81 @@ const routes = [
         path: '/works',
         name: 'Works',
         component: Works_Layout,
+        redirect: { name: 'Works Music' },
         meta: { requireAuth: true,},
         children: [
-            { path: 'music', name: 'Music', component: Work_MusicView, },
+            { path: 'music',
+              name: 'Works Music',
+              component: Work_MusicView,
+                meta: {
+                    requireAuth: true,
+                    worksTab: 'music'
+                },
+            },
+            { path: 'drama',
+              name: 'Works Drama',
+              component: Work_DramaView,
+                meta: {
+                    requireAuth: true,
+                    worksTab: 'drama'
+                },
+            }
         ]
     },
     {
         path: '/campaign',
         name: 'Campaign',
-        component: Works_Layout,
+        component: Campaign_Layout,
+        redirect: { name: 'Campaign Posts' },
         meta: { requireAuth: true},
         children: [
-            { path: 'analytics', name: 'Campaign Performance', component: Campaign_AnalyticsView, meta: { requireAuth: true,}},
-            { path: 'posts', name: 'Campaign Posts', component: Campaign_PostsView, meta: { requireAuth: true }},
-            { path: 'posts/create', name: 'Campaign Create Posts', component: Campaign_CreatePostView, meta: { requireAuth: true }}
+            {
+                path: 'posts',
+                alias: 'proposals',
+                name: 'Campaign Posts',
+                component: Campaign_PostsView,
+                meta: {
+                    requireAuth: true,
+                    campaignTab: 'propose'
+                }
+            },
+            {
+                path: 'posts/create',
+                alias: 'proposals/new',
+                name: 'Campaign Create Posts',
+                component: Campaign_CreatePostView,
+                meta: {
+                    requireAuth: true,
+                    campaignTab: 'propose'
+                }
+            },
+            {
+                path: 'analytics',
+                name: 'Campaign Performance',
+                component: Campaign_AnalyticsView,
+                meta: {
+                    requireAuth: true,
+                    campaignTab: 'online'
+                }
+            },
+            {
+                path: 'offline',
+                name: 'Campaign Offline Performance',
+                component: Campaign_OfflineListView,
+                meta: {
+                    requireAuth: true,
+                    campaignTab: 'offline'
+                },
+            },
+            {
+                path: 'offline/:eventId',
+                name: 'Campaign Offline Event Detail',
+                component: Campaign_OfflineDetailView,
+                meta: {
+                    requireAuth: true,
+                    campaignTab: 'offline'
+                },
+            },
         ]
     },
     {

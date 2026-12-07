@@ -578,7 +578,6 @@ watch(
                   </label>
                 </div>
               </fieldset>
-
               <v-select
                 v-else-if="step === 'budget'"
                 v-model="budget"
