@@ -238,12 +238,18 @@ class CampaignController:
                 return jsonify({"error": "User not found"}), 404
 
 
-            campaigns = Campaign.objects(user_id=user_objId).only(
+            campaigns = list(Campaign.objects(user_id=user_objId).only(
                 # keep needed fields
-                "campaign_id", "created_at", "artist_en_name", "artist_kr_name",
+                "campaign_id", "created_at", "artist_id", "artist_en_name", "artist_kr_name",
                 "platform", "region", "budget", "info", "status",
                 "proposal_type", "offline_details",
-            ).order_by("-created_at")
+            ).order_by("-created_at"))
+            artist_ids = {c.artist_id.pk for c in campaigns if c.artist_id is not None}
+            artist_images = {}
+            if artist_ids:
+                artists = Artists.objects(id__in=artist_ids).only("id", "image_url")
+                artist_images = {artist.id: artist.image_url or None for artist in artists}
+
             campaign = [
                 {
                     "campaign_id": str(c.campaign_id),
@@ -256,6 +262,9 @@ class CampaignController:
                     "info": c.info,
                     "status": c.status,
                     "proposal_type": c.proposal_type or "online",
+                    "artist_image_url": (
+                        artist_images.get(c.artist_id.pk) if c.artist_id is not None else None
+                    ),
                     "offline_details": (
                         convert_value(c.offline_details.to_mongo().to_dict())
                         if c.offline_details is not None else None

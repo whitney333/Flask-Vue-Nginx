@@ -85,6 +85,8 @@ class CampaignService:
             result.append({
                 "id": str(c.id),
                 "campaign_name": c.campaign_id,
+                "campaign_id": c.campaign_id,
+                "title": (c.info or {}).get("title"),
                 "approved_at": c.approved_at.isoformat() if c.approved_at else None,
                 "status": c.status
             })
