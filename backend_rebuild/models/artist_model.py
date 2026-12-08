@@ -58,3 +58,4 @@ class Artists(Document):
     aliases = ListField(StringField(), default=list)
     normalized_aliases = ListField(StringField(), default=list)
     tmdb_person_id = IntField(required=False)
+    rednote_id = StringField(required=False, null=True)
