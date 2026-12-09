@@ -59,3 +59,4 @@ class Artists(Document):
     normalized_aliases = ListField(StringField(), default=list)
     tmdb_person_id = IntField(required=False)
     rednote_id = StringField(required=False, null=True)
+    weibo_supertalk_id = StringField(required=False, null=True)
