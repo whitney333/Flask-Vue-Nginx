@@ -1,9 +1,8 @@
 <script setup>
 import {ref, onMounted, watch, computed} from "vue";
 import axios from "@/axios";
-import {useUserStore} from "@/stores/user.js";
-import {useAuthStore} from "@/stores/auth.js";
 import StatusChip from "@/components/StatusChip.vue"
+import FilterCombobox from "@/views/Admin/components/FilterCombobox.vue"
 
 // dropdown list options
 const tenantOptions = ref([])
@@ -15,93 +14,56 @@ const currentYear = new Date().getFullYear()
 const debutYears = Array.from({ length: currentYear - 1950 + 1 }, (_, i) => 1950 + i)
 const birthYears = Array.from({ length: currentYear - 1950 + 1 }, (_, i) => 1950 + i)
 
-// belong group options
-const groupDropdownOpen = ref(false);
-const isTypingGroup = ref(false);
-const groupQuery = ref("");
-
-const selectedFilterGroup = computed(() =>
-  groupOptions.value.find((group) => group.id === filters.value.group_id)
-);
-
-const formatGroupLabel = (group) =>
-  group ? `${group.english_name}${group.korean_name ? ` (${group.korean_name})` : ""}` : "";
-
-// 輸入中顯示 groupQuery；未輸入時若已選 group 則顯示已選名稱
-const groupDisplayValue = computed(() => {
-  if (isTypingGroup.value) return groupQuery.value;
-  return formatGroupLabel(selectedFilterGroup.value);
-});
-
-const openGroupDropdown = () => {
-  groupDropdownOpen.value = true;
-  // 點擊輸入框準備搜尋時，若原本有選中 group，可清空讓使用者直接打字篩選
-  if (!isTypingGroup.value && selectedFilterGroup.value) {
-    groupQuery.value = "";
-    isTypingGroup.value = true;
-  }
-};
-
-const toggleGroupDropdown = () => {
-  if (groupDropdownOpen.value) {
-    closeGroupDropdown();
-  } else {
-    groupDropdownOpen.value = true;
-    groupQuery.value = "";
-    isTypingGroup.value = true;
-  }
-};
-
-const onGroupInput = (val) => {
-  groupQuery.value = val;
-  isTypingGroup.value = true;
-  groupDropdownOpen.value = true;
-
-  // 若使用者把文字清空，同步清除 group_id
-  if (!val.trim()) {
-    filters.value.group_id = "";
-  }
-};
-
-const selectFilterGroup = (groupId) => {
-  filters.value.group_id = groupId;
-  groupQuery.value = "";
-  isTypingGroup.value = false;
-  groupDropdownOpen.value = false;
-};
-
-const closeGroupDropdown = () => {
-  groupDropdownOpen.value = false;
-  isTypingGroup.value = false;
-  groupQuery.value = "";
-};
-
-const handleGroupFocusOut = (event) => {
-  if (!event.currentTarget.contains(event.relatedTarget)) {
-    closeGroupDropdown();
-  }
+const pronounsFilters = [
+  { title: "Group", value: "C" },
+  { title: "Female", value: "F" },
+  { title: "Male", value: "M" },
+];
+const groupLabel = (group) => [group.english_name, group.korean_name].filter(Boolean).join(" / ");
+const artistName = (artist) => artist.artist_en_name || artist.artist_kr_name || "Unnamed artist";
+const artistInitial = (artist) => (Array.from(artistName(artist).trim())[0] || "—").toUpperCase();
+const artistStatus = (artist) => {
+  if (artist.is_active === true) return "Active";
+  if (artist.is_active === false) return "Inactive";
+  return "Unknown";
 };
 
 const profileImageFile = ref(null);
 const uploading = ref(false)
 const artists = ref([]);
-const loading = ref(false);
-const userStore = useUserStore();
-const authStore = useAuthStore();
+const loading = ref(true);
+const listError = ref(false);
+let listRequestId = 0;
 const showDialog = ref(false);
 const datePickerMenu = ref(false);
 // pagination
 const page = ref(1); // current page
 const limit = ref(10); // per page limit
 const total = ref(0); // total page
-const totalPages = computed(() => Math.ceil(total.value / limit.value));
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / limit.value)));
+const firstResult = computed(() => (page.value - 1) * limit.value + 1);
+const lastResult = computed(() => Math.min(page.value * limit.value, total.value));
+const paginationOptions = [5, 10, 20, 50];
+const changePageSize = (size) => {
+  page.value = 1;
+  limit.value = size;
+};
 
 // edit artist info
-const showEditDialog = ref(false);
 const selectedArtist = ref({});
 const groupOptions = ref([]);
 const groupLoading = ref(false);
 const detailLoading = ref(false);
+const detailError = ref(false);
+let detailRequestId = 0;
+const activeSection = ref("basic");
+const savingSection = ref(null);
+const sectionDrafts = {};
+const detailSections = [
+  { key: "basic", title: "Basic info" },
+  { key: "sns", title: "SNS" },
+  { key: "music", title: "Music" },
+];
 const editSection = ref({
   basic: false,
   sns: false,
@@ -124,6 +86,8 @@ const showMessage = (msg, color = "info") => {
 const deleteDialog = ref(false);
 const selectedArtistId = ref(null);
 const selectedArtistName = ref("");
+const selectedArtistStatus = ref(false);
+const changingStatus = ref(false);
 
 // add new tenant
 const showAddTenantDialog = ref(false);
@@ -138,10 +102,11 @@ const newTenant = ref({
 
 // add new artist
 const showAddDialog = ref(false);
+const addingArtist = ref(false);
 const birthMenu = ref(false);
 const birthPicker = ref(null);
 const birthText = ref(""); //for text-field
-const newArtist = ref({
+const emptyArtist = () => ({
   artist_id: "",
   english_name: "",
   korean_name: "",
@@ -163,9 +128,13 @@ const newArtist = ref({
   apple_id: "",
   bilibili_id: "",
   weibo_id: "",
+  weibo_supertalk_id: "",
+  rednote_id: "",
   tenant_id: "",
   image_url: ""
 });
+
+const newArtist = ref(emptyArtist());
 
 // set up adding new artist's birth
 const setBirth = (value) => {
@@ -191,53 +160,33 @@ const setBirth = (value) => {
   birthMenu.value = false
 }
 
-// if tenant not exists, add new tenant
+// Add a company from the artist creation form.
 const submitTenant = async () => {
-  if (tenantForm.value.validate()) {
-    submitting.value = true;
-    loading.value = true;
-    try {
-      const res = await axios.post(
-          `/admin/v1/tenants`,
-          {
-            tenant_name: newTenant.value.tenant_name,
-            website: newTenant.value.website,
-            email: newTenant.value.email
-          },
-          {
-            headers: {
-              "Content-Type": "application/json",
-            }
-          }
-      )
-
-      const createdTenant = res.data.tenant
-      // ✅ 1. 立刻更新 dropdown
-      tenantOptions.value.push(createdTenant)
-
-      // ✅ 2. 維持字母排序（如果你原本有排序）
-      tenantOptions.value.sort((a, b) =>
-        a.tenant_name.localeCompare(b.tenant_name, "en", {
-          sensitivity: "base"
-        })
-      )
-
-      // ✅ 3.（加分）自動選中新 tenant
-      selectedTenant.value = createdTenant.tenant_id
-
-      // clean out the form
-      resetForm()
-
-      // hide fields after inserting new tenant
-      showAddTenantDialog.value = false
-    } catch (err) {
-      console.error(err)
-    } finally {
-      loading.value = false
-      submitting.value = false
-    }
+  if (submitting.value || !tenantForm.value) return;
+  submitting.value = true;
+  try {
+    const { valid } = await tenantForm.value.validate();
+    if (!valid) return;
+    const { data } = await axios.post("/admin/v1/tenants", {
+      tenant_name: newTenant.value.tenant_name,
+      website: newTenant.value.website,
+      email: newTenant.value.email
+    }, {
+      headers: { "Content-Type": "application/json" }
+    });
+    const { id, tenant_name } = data.tenant;
+    tenantOptions.value.push({ id, tenant_name });
+    tenantOptions.value.sort((a, b) =>
+      a.tenant_name.localeCompare(b.tenant_name, "en", { sensitivity: "base" })
+    );
+    newArtist.value.tenant_id = id;
+    cancelTenant();
+  } catch (err) {
+    showMessage(err.response?.data?.error || "Could not add the company.", "error");
+  } finally {
+    submitting.value = false;
   }
-}
+};
 
 const cancelTenant = () => {
   resetForm()
@@ -251,36 +200,40 @@ const resetForm = () => {
     email: ""
   }
   formValid.value = false
-  tenantForm.value.resetValidation()
+  tenantForm.value?.resetValidation()
 }
 
 // fetch all artist
 const fetchArtists = async () => {
+  const requestId = ++listRequestId;
   loading.value = true;
+  listError.value = false;
+  const applied = appliedFilters.value;
   try {
     const res = await axios.get(
         `/admin/v1/artists`, {
           params: {
             page: page.value,
             limit: limit.value,
-            tenant_id: filters.value.tenant_id,
-            group_id: filters.value.group_id,
-            name: filters.value.english_name,
-            korean_name: filters.value.korean_name,
-            type: filters.value.type,
-            pronouns: filters.value.pronouns,
-            birth_year: filters.value.birth_year
+            tenant_id: applied.tenant_id ?? "",
+            group_id: applied.group_id ?? "",
+            name: applied.english_name,
+            korean_name: applied.korean_name,
+            type: applied.type ?? "",
+            pronouns: applied.pronouns ?? "",
+            birth_year: applied.birth_year ?? ""
           }
         }
     )
-    artists.value = res.data.data;
-    total.value = res.data.total;
-    // console.log("res: ", res.data.data)
-
+    if (requestId === listRequestId) {
+      artists.value = res.data.data ?? [];
+      total.value = res.data.total ?? 0;
+    }
   } catch (err) {
+    if (requestId === listRequestId) listError.value = true;
     console.error("Error fetching artists:", err);
   } finally {
-    loading.value = false;
+    if (requestId === listRequestId) loading.value = false;
   }
 };
 
@@ -288,21 +241,31 @@ const fetchArtists = async () => {
 const typeClass = (t) => {
   switch (t.toLowerCase()) {
     case "actor":
-      return "bg-purple-100 text-purple-800"
+      return "artist-type-actor"
     case "musician":
-      return "bg-blue-100 text-blue-800"
+      return "artist-type-musician"
     default:
-      return "bg-gray-100 text-gray-700"
+      return ""
   }
 }
 
 // add new artist
 const addArtist = async () => {
-  loading.value = true;
+  if (addingArtist.value || submitting.value) return;
+  if (!newArtist.value.nation?.trim()) {
+    showMessage("Choose a nation.", "warning");
+    return;
+  }
+
+  addingArtist.value = true;
   try {
     const res = await axios.post(
         `/admin/v1/artists`,
-        newArtist.value, {
+        {
+          ...newArtist.value,
+          weibo_supertalk_id: normalizeValue(newArtist.value.weibo_supertalk_id),
+          rednote_id: normalizeValue(newArtist.value.rednote_id)
+        }, {
           headers: {
             "Content-Type": "application/json",
           }
@@ -315,7 +278,9 @@ const addArtist = async () => {
 
     // clean value
     birthText.value = ""
-    newArtist.value = {}
+    birthPicker.value = null;
+    birthMenu.value = false;
+    newArtist.value = emptyArtist();
 
     fetchArtists();
 
@@ -328,28 +293,36 @@ const addArtist = async () => {
       showMessage("Server error. Please try again later.", "error")
     }
   } finally {
-    loading.value = false
+    addingArtist.value = false;
   }
 }
 
 // view specific artist
 const viewArtistDetail = async (artistId) => {
-  // console.log("Clicked row:", artistId);
-  showDialog.value = true;
+  const requestId = ++detailRequestId;
   detailLoading.value = true;
+  detailError.value = false;
+  showDialog.value = true;
   selectedArtist.value = {};
+  activeSection.value = "basic";
+  profileImageFile.value = null;
+  datePickerMenu.value = false;
+  detailSections.forEach(({ key }) => {
+    editSection.value[key] = false;
+    delete sectionDrafts[key];
+  });
 
   try {
-    const res = await axios.get(
-        `/admin/v1/artists/${artistId}`,
-        {}
-    );
-
-    selectedArtist.value = res.data.data || {};
+    const res = await axios.get(`/admin/v1/artists/${artistId}`, {});
+    if (requestId === detailRequestId) {
+      selectedArtist.value = res.data.data || {};
+      detailError.value = !selectedArtist.value.id;
+    }
   } catch (err) {
+    if (requestId === detailRequestId) detailError.value = true;
     console.error("Fetch artist details failed:", err);
   } finally {
-    loading.value = false;
+    if (requestId === detailRequestId) detailLoading.value = false;
   }
 }
 
@@ -362,87 +335,103 @@ const normalizeValue = (value) => {
 
 // update artist
 const updateArtist = async (section, artistId) => {
-  try {
-    let payload = {}
+  let payload = {}
 
-    //basic info
-    if (section === "basic") {
-      payload = {
-        id: selectedArtist.value.id,
-        artist_id: Number(selectedArtist.value.artist_id),
-        tenant_id: selectedArtist.value.tenant_id,
-        english_name: selectedArtist.value.artist_en_name,
-        korean_name: selectedArtist.value.artist_kr_name,
-        belong_group: selectedArtist.value.belong_group,
-        debut_year: Number(selectedArtist.value.debut ),
-        type: selectedArtist.value.type,
-        nation: selectedArtist.value.nation,
-        pronouns: selectedArtist.value.pronouns,
-        fandom: selectedArtist.value.fandom,
-        birth: formattedBirth.value,
-        image_url: selectedArtist.value.image,
-        aliases: selectedArtist.value.aliases,
-      }
+  //basic info
+  if (section === "basic") {
+    payload = {
+      id: selectedArtist.value.id,
+      artist_id: Number(selectedArtist.value.artist_id),
+      tenant_id: selectedArtist.value.tenant_id,
+      english_name: selectedArtist.value.artist_en_name,
+      korean_name: selectedArtist.value.artist_kr_name,
+      belong_group: selectedArtist.value.belong_group,
+      debut_year: selectedArtist.value.debut ? Number(selectedArtist.value.debut) : null,
+      type: selectedArtist.value.type,
+      nation: selectedArtist.value.nation,
+      pronouns: selectedArtist.value.pronouns,
+      fandom: selectedArtist.value.fandom,
+      birth: formattedBirth.value,
+      image_url: selectedArtist.value.image,
+      aliases: selectedArtist.value.aliases,
     }
-
-    //sns info
-    if (section === "sns") {
-      payload = {
-        id: selectedArtist.value.id,
-        instagram_id: selectedArtist.value.instagram_id || null,
-        instagram_user: selectedArtist.value.instagram_user || null,
-        threads: selectedArtist.value.threads != null ? selectedArtist.value.threads : false,
-        tiktok_id: selectedArtist.value.tiktok_id || null,
-        bilibili_id: normalizeValue(selectedArtist.value.bilibili_id),
-        weibo_id: normalizeValue(selectedArtist.value.weibo_id)
-      }
-    }
-
-    //music info
-    if (section === "music") {
-      payload = {
-        id: selectedArtist.value.id,
-        youtube_id: selectedArtist.value.youtube_id,
-        spotify_id: selectedArtist.value.spotify_id,
-        apple_id: selectedArtist.value.apple_id,
-        melon_id: selectedArtist.value.melon_id,
-        genie_id: selectedArtist.value.genie_id
-      }
-    }
-    // console.log("payload: ", payload)
-    const res = await axios.patch(
-        `/admin/v1/artists/${artistId}/update`,
-        payload, {
-          headers: {}
-        }
-    );
-
-    // console.log("revise: ", res.data)
-    fetchArtists();
-  } catch (err) {
-    console.error("Update failed:", err);
   }
+
+  //sns info
+  if (section === "sns") {
+    payload = {
+      id: selectedArtist.value.id,
+      instagram_id: selectedArtist.value.instagram_id || null,
+      instagram_user: selectedArtist.value.instagram_user || null,
+      threads: selectedArtist.value.threads != null ? selectedArtist.value.threads : false,
+      tiktok_id: selectedArtist.value.tiktok_id || null,
+      bilibili_id: normalizeValue(selectedArtist.value.bilibili_id),
+      weibo_id: normalizeValue(selectedArtist.value.weibo_id),
+      weibo_supertalk_id: normalizeValue(selectedArtist.value.weibo_supertalk_id),
+      rednote_id: normalizeValue(selectedArtist.value.rednote_id)
+    }
+  }
+
+  //music info
+  if (section === "music") {
+    payload = {
+      id: selectedArtist.value.id,
+      youtube_id: selectedArtist.value.youtube_id,
+      spotify_id: selectedArtist.value.spotify_id,
+      apple_id: selectedArtist.value.apple_id,
+      melon_id: selectedArtist.value.melon_id,
+      genie_id: selectedArtist.value.genie_id
+    }
+  }
+  // console.log("payload: ", payload)
+  const res = await axios.patch(
+      `/admin/v1/artists/${artistId}/update`,
+      payload, {
+        headers: {}
+      }
+  );
+
+  // console.log("revise: ", res.data)
+  fetchArtists();
 }
 
+const editableFields = {
+  basic: ["artist_id", "tenant_id", "tenant_name", "artist_en_name", "artist_kr_name", "belong_group", "debut", "type", "nation", "pronouns", "fandom", "birth", "image", "aliases"],
+  sns: ["instagram_id", "instagram_user", "threads", "tiktok_id", "bilibili_id", "weibo_id", "rednote_id", "weibo_supertalk_id"],
+  music: ["youtube_id", "spotify_id", "apple_id", "melon_id", "genie_id"],
+};
+
 const startEdit = (section) => {
+  sectionDrafts[section] = Object.fromEntries(editableFields[section].map((field) => {
+    const value = selectedArtist.value[field];
+    return [field, Array.isArray(value) ? [...value] : value];
+  }));
   editSection.value[section] = true;
 };
 
 const saveSection = async (section) => {
+  if (savingSection.value || uploading.value) return;
+  savingSection.value = section;
   try {
-    const artistId = selectedArtist.value.id;
-    // console.log("artistId: ", artistId)
-    await updateArtist(section, artistId);
+    await updateArtist(section, selectedArtist.value.id);
     editSection.value[section] = false;
-    // console.log(`${section} saved`);
+    delete sectionDrafts[section];
+    showMessage("Artist updated.", "success");
   } catch (err) {
-    console.error("Save failed", err);
+    showMessage("Could not update the artist. Please try again.", "error");
+  } finally {
+    savingSection.value = null;
   }
 };
 
 const cancelSection = (section) => {
-  // TODO: restore backup
+  Object.assign(selectedArtist.value, sectionDrafts[section]);
   editSection.value[section] = false;
+  delete sectionDrafts[section];
+  if (section === "basic") {
+    profileImageFile.value = null;
+    datePickerMenu.value = false;
+  }
 };
 
 // open update dialog
@@ -495,14 +484,8 @@ const uploadImage = async () => {
   }
 }
 
-const getTenantName = (tenantId) => {
-  const tenant = tenantOptions.value.find(t => t.id === tenantId);
-  return tenant ? tenant.tenant_name : '';
-};
-
 // get tenantList
 const getTenantDropDownList = async () => {
-  loading.value = true;
   try {
     const res = await axios.get(
         `/admin/v1/tenants/list`, {
@@ -513,22 +496,23 @@ const getTenantDropDownList = async () => {
     // console.log("to: ", tenantOptions.value)
   } catch (err) {
     console.error("Error fetching tenant list:", err);
-  } finally {
-    loading.value = false;
   }
 }
 
 // open inactive dialog
 const openChangeStatusDialog = (artist) => {
-  if (artist.is_active === null) return
+  if (typeof artist.is_active !== 'boolean') return;
 
   selectedArtistId.value = artist.id;
-  selectedArtistName.value = artist.artist_en_name;
+  selectedArtistName.value = artistName(artist);
+  selectedArtistStatus.value = artist.is_active;
   deleteDialog.value = true;
 }
 
 // confirm change status
 const confirmChangeStatus = async () => {
+  if (changingStatus.value) return;
+  changingStatus.value = true;
   try {
     await axios.patch(`/admin/v1/artists/${selectedArtistId.value}/cancel`,
         {}, {})
@@ -536,6 +520,9 @@ const confirmChangeStatus = async () => {
     fetchArtists();
   } catch (err) {
     console.error("Status changed failed:", err);
+    showMessage("Could not change the artist status. Please try again.", "error");
+  } finally {
+    changingStatus.value = false;
   }
 }
 
@@ -604,69 +591,58 @@ const formattedBirth = computed({
   }
 });
 
-// filters
-const filters = ref({
-  tenant_id: "",
-  group_id: "",
+const emptyFilters = () => ({
+  tenant_id: null,
+  group_id: null,
   english_name: "",
   korean_name: "",
-  type: "",
-  pronouns: "",
-  birth_year: ""
+  type: null,
+  pronouns: null,
+  birth_year: null,
 });
+const filters = ref(emptyFilters());
+const appliedFilters = ref(emptyFilters());
+const showAdvancedFilters = ref(false);
+const advancedFilterCount = computed(() =>
+  ["tenant_id", "group_id", "type", "pronouns", "birth_year"].filter((key) => filters.value[key]).length
+);
+const nameFilters = [
+  { key: "english_name", label: "English name", placeholder: "Search English name..." },
+  { key: "korean_name", label: "Korean name", placeholder: "Search Korean name..." },
+];
+const selectFilters = [
+  { key: "type", label: "Type", placeholder: "All types", options: typeOptions.map((type) => ({ title: type, value: type })) },
+  { key: "pronouns", label: "Pronouns", placeholder: "All pronouns", options: pronounsFilters },
+  { key: "birth_year", label: "Birth year", placeholder: "All years", options: birthYears.map((year) => ({ title: year, value: year })) },
+];
+const tenantFilterOptions = computed(() =>
+  tenantOptions.value.map((tenant) => ({ value: tenant.id, label: tenant.tenant_name ?? "" }))
+);
+const groupFilterOptions = computed(() =>
+  groupOptions.value.map((group) => ({ value: group.id, label: groupLabel(group) }))
+);
+const hasFilters = computed(() => Object.values(appliedFilters.value).some(Boolean));
+const canReset = computed(() => hasFilters.value || Object.values(filters.value).some(Boolean));
 
 const onFilterChange = () => {
   page.value = 1;
-  fetchArtists()
+  appliedFilters.value = {
+    ...filters.value,
+    english_name: filters.value.english_name?.trim() ?? "",
+    korean_name: filters.value.korean_name?.trim() ?? "",
+  };
 };
 
 const resetFilters = () => {
-  filters.value.tenant_id = "";
-  filters.value.english_name = "";
-  filters.value.korean_name = "";
-  filters.value.type = "";
-  filters.value.pronouns = "";
-  filters.value.birth_year = "";
-  filters.value.group_id = "";
-  groupQuery.value = "";
-  isTypingGroup.value = false;
-  page.value = 1
-  fetchArtists()
-}
-
-// company name filter
-const companyFilter = (item, queryText, itemText) => {
-  if (!itemText) return false;
-
-  const text = itemText.toString().toLowerCase();
-  const query = queryText.toString().toLowerCase();
-
-  return text.includes(query);
+  filters.value = emptyFilters();
+  onFilterChange();
 };
 
-const filteredGroupOptions = computed(() => {
-  const query = groupQuery.value.trim();
-
-  if (!query) return groupOptions.value;
-
-  return groupOptions.value.filter((group) => {
-    const groupName = group.korean_name
-      ? `${group.english_name ?? ''} (${group.korean_name})`
-      : group.english_name ?? '';
-
-    return companyFilter(group, query, groupName);
-  });
-});
-
 onMounted(async () => {
-  await getGroupOptions();
-  await fetchArtists();
-  await getTenantDropDownList();
+  await Promise.all([getGroupOptions(), fetchArtists(), getTenantDropDownList()]);
 });
 
-watch([page, limit], () => {
-  fetchArtists();
-});
+watch([page, limit, appliedFilters], fetchArtists);
 
 watch(() => selectedArtist.value.tenant_id, (newId) => {
   const tenant = tenantOptions.value.find(t => t.id === newId)
@@ -676,30 +652,224 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
 </script>
 
 <template>
-  <div class="p-6 bg-gray-50 min-h-screen">
-    <!-- Header -->
-    <div class="flex justify-between items-center mb-6">
-      <h2 class="text-2xl font-semibold text-gray-800">All Artists</h2>
-      <!-- open Dialog -->
-      <button
-          @click="showAddDialog = true"
-          class="flex items-center gap-2 bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 transition"
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"
-             stroke-width="2">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
-        </svg>
-        Add Artist
-      </button>
-    </div>
-    <!-- open dialog: add new artist -->
-    <v-dialog v-model="showAddDialog" max-width="500px">
-      <v-card>
-        <v-card-title class="text-h6">Add New Artist</v-card-title>
+  <section class="artist-page" aria-labelledby="artists-title">
+    <div class="artist-shell">
+      <header class="artist-heading">
+        <div class="artist-heading-title">
+          <div class="artist-heading-icon" aria-hidden="true"><v-icon icon="mdi-account-group-outline" /></div>
+          <div>
+            <h1 id="artists-title">Artists</h1>
+            <p v-if="!loading && !listError">{{ total.toLocaleString() }} {{ hasFilters ? "matching" : "registered" }} {{ total === 1 ? "artist" : "artists" }}</p>
+          </div>
+        </div>
+        <v-btn color="indigo-darken-2" variant="flat" prepend-icon="mdi-plus" class="text-none artist-add-button" @click="showAddDialog = true">
+          Add artist
+        </v-btn>
+      </header>
 
-        <v-card-text>
+      <div class="artist-directory">
+        <!-- Outlines use ring-* because Vuetify's .border utility is !important and overrides Tailwind border colors -->
+        <form class="grid gap-4 p-4 shadow-[inset_0_-1px_0_#e5e7eb] lg:p-5" aria-label="Filter artists" @submit.prevent="onFilterChange">
+          <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+            <div v-for="field in nameFilters" :key="field.key" class="flex min-w-0 flex-col">
+              <label :for="`artist-filter-${field.key}`" class="mb-1 text-sm font-medium text-gray-700">{{ field.label }}</label>
+              <div class="relative">
+                <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500" aria-hidden="true">
+                  <i class="mdi mdi-magnify text-lg"></i>
+                </span>
+                <input
+                  :id="`artist-filter-${field.key}`"
+                  v-model="filters[field.key]"
+                  type="text"
+                  :placeholder="field.placeholder"
+                  class="h-11 w-full rounded-lg pl-10 pr-10 text-sm text-gray-700 ring-1 ring-inset ring-gray-300 transition placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <button
+                  v-if="filters[field.key]"
+                  type="button"
+                  :aria-label="`Clear ${field.label}`"
+                  class="absolute inset-y-0 right-2 px-1 text-gray-500 hover:text-gray-700"
+                  @click="filters[field.key] = ''"
+                >
+                  <i class="mdi mdi-close-circle" aria-hidden="true"></i>
+                </button>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-1">
+              <button
+                type="button"
+                class="inline-flex h-11 flex-auto items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium text-gray-700 ring-1 ring-inset ring-gray-300 transition hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:flex-none"
+                :aria-expanded="showAdvancedFilters"
+                aria-controls="artist-advanced-filters"
+                @click="showAdvancedFilters = !showAdvancedFilters"
+              >
+                <i class="mdi mdi-tune-variant text-lg" aria-hidden="true"></i>
+                Filters{{ advancedFilterCount ? ` (${advancedFilterCount})` : "" }}
+              </button>
+              <button
+                type="submit"
+                class="h-11 flex-auto rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white transition hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 sm:flex-none"
+              >
+                Apply
+              </button>
+              <button
+                v-if="canReset"
+                type="button"
+                class="h-11 flex-auto rounded-lg px-4 text-sm font-medium text-gray-600 transition hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:flex-none"
+                @click="resetFilters"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+          <div
+            v-show="showAdvancedFilters"
+            id="artist-advanced-filters"
+            class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-5"
+          >
+            <FilterCombobox v-model="filters.tenant_id" label="Company" placeholder="All companies" :options="tenantFilterOptions" />
+            <FilterCombobox v-model="filters.group_id" label="Group" placeholder="All groups" :options="groupFilterOptions" :loading="groupLoading" />
+            <div v-for="field in selectFilters" :key="field.key" class="flex min-w-0 flex-col">
+              <label :for="`artist-filter-${field.key}`" class="mb-1 text-sm font-medium text-gray-700">{{ field.label }}</label>
+              <div class="relative">
+                <select
+                  :id="`artist-filter-${field.key}`"
+                  v-model="filters[field.key]"
+                  class="h-11 w-full appearance-none rounded-lg pl-3 pr-9 text-sm ring-1 ring-inset ring-gray-300 transition focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  :class="filters[field.key] === null ? 'text-gray-500' : 'text-gray-700'"
+                >
+                  <option :value="null">{{ field.placeholder }}</option>
+                  <option v-for="option in field.options" :key="option.value" :value="option.value" class="text-gray-700">{{ option.title }}</option>
+                </select>
+                <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-gray-500" aria-hidden="true">
+                  <i class="mdi mdi-menu-down text-xl"></i>
+                </span>
+              </div>
+            </div>
+          </div>
+        </form>
+
+        <div v-if="loading" class="artist-list-state" role="status" aria-label="Loading artists">
+          <v-skeleton-loader type="list-item-avatar-two-line@4" aria-hidden="true" />
+        </div>
+        <div v-else-if="listError" class="artist-list-state">
+          <v-alert type="error" variant="tonal">Could not load the artist list.</v-alert>
+          <v-btn color="indigo-darken-2" variant="tonal" class="text-none" @click="fetchArtists">Retry</v-btn>
+        </div>
+        <div v-else-if="!artists.length" class="artist-list-state artist-empty-state" role="status">
+          <v-icon icon="mdi-account-search-outline" size="28" aria-hidden="true" />
+          <p>{{ hasFilters ? "No artists match these filters." : "No artists yet." }}</p>
+          <v-btn v-if="hasFilters" color="indigo-darken-2" variant="tonal" class="text-none" @click="resetFilters">Clear filters</v-btn>
+          <v-btn v-else color="indigo-darken-2" variant="tonal" class="text-none" @click="showAddDialog = true">Add artist</v-btn>
+        </div>
+        <table v-else class="artist-table" role="table" aria-label="Artist list">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">Artist</th>
+              <th scope="col" role="columnheader">Company</th>
+              <th scope="col" role="columnheader">Type</th>
+              <th scope="col" role="columnheader">Debut / Birth</th>
+              <th scope="col" role="columnheader">Pronouns</th>
+              <th scope="col" role="columnheader">Status</th>
+              <th scope="col" role="columnheader" class="artist-actions-heading">Actions</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr v-for="artist in artists" :key="artist.id ?? artist.artist_id" role="row">
+              <th scope="row" role="rowheader" class="artist-identity-cell">
+                <div class="artist-identity">
+                  <v-avatar rounded="lg" size="44" class="artist-avatar">
+                    <v-img v-if="artist.image" :src="artist.image" alt="" cover>
+                      <template #error>{{ artistInitial(artist) }}</template>
+                    </v-img>
+                    <span v-else>{{ artistInitial(artist) }}</span>
+                  </v-avatar>
+                  <div class="artist-name">
+                    <strong>{{ artistName(artist) }}</strong>
+                    <small v-if="artist.artist_en_name && artist.artist_kr_name" lang="ko" class="artist-korean-name">{{ artist.artist_kr_name }}</small>
+                    <small v-if="artist.artist_id" class="artist-number">#{{ artist.artist_id }}</small>
+                  </div>
+                </div>
+              </th>
+              <td role="cell">
+                <span class="artist-mobile-label" aria-hidden="true">Company</span>
+                <span>{{ artist.belong_tenant || "—" }}</span>
+              </td>
+              <td role="cell">
+                <span class="artist-mobile-label" aria-hidden="true">Type</span>
+                <div v-if="artist.type?.length" class="artist-type-list">
+                  <span v-for="type in artist.type" :key="type" class="artist-type-chip" :class="typeClass(type)">{{ type }}</span>
+                </div>
+                <span v-else>—</span>
+              </td>
+              <td role="cell">
+                <span class="artist-mobile-label" aria-hidden="true">Debut / Birth</span>
+                <div class="artist-dates">
+                  <span>{{ artist.debut ?? "—" }}</span>
+                  <small>{{ formatDate(artist.birth) }}</small>
+                </div>
+              </td>
+              <td role="cell">
+                <span class="artist-mobile-label" aria-hidden="true">Pronouns</span>
+                <span>{{ pronounsFilters.find(option => option.value === artist.pronouns)?.title || artist.pronouns || "—" }}</span>
+              </td>
+              <td role="cell">
+                <span class="artist-mobile-label" aria-hidden="true">Status</span>
+                <v-chip size="small" variant="tonal" :color="artist.is_active === true ? 'green-darken-2' : 'grey-darken-2'">
+                  {{ artistStatus(artist) }}
+                </v-chip>
+              </td>
+              <td role="cell" class="artist-actions-cell">
+                <div class="artist-row-actions">
+                  <v-btn size="small" color="indigo-darken-2" variant="text" class="text-none" :aria-label="`View ${artistName(artist)}`" @click="viewArtistDetail(artist.id)">View details</v-btn>
+                  <v-menu v-if="typeof artist.is_active === 'boolean'" location="bottom end">
+                    <template #activator="{ props }">
+                      <v-btn v-bind="props" icon="mdi-dots-horizontal" size="small" variant="text" :aria-label="`Actions for ${artistName(artist)}`" />
+                    </template>
+                    <v-list density="compact" min-width="162">
+                      <v-list-item
+                          :title="artist.is_active ? 'Deactivate' : 'Activate'"
+                          :prepend-icon="artist.is_active ? 'mdi-account-off-outline' : 'mdi-account-check-outline'"
+                          @click="openChangeStatusDialog(artist)"
+                      />
+                    </v-list>
+                  </v-menu>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <footer v-if="!loading && !listError && (artists.length || page > 1)" class="artist-pagination">
+          <label class="artist-page-size">
+            <span>Rows per page</span>
+            <select :value="limit" @change="changePageSize(Number($event.target.value))">
+              <option v-for="size in paginationOptions" :key="size" :value="size">{{ size }}</option>
+            </select>
+          </label>
+          <span v-if="artists.length" class="artist-page-range">{{ firstResult }}–{{ lastResult }} of {{ total }}</span>
+          <nav class="artist-pager" aria-label="Artist pages">
+            <v-btn icon="mdi-page-first" variant="text" size="small" aria-label="First page" :disabled="page <= 1" @click="page = 1" />
+            <v-btn icon="mdi-chevron-left" variant="text" size="small" aria-label="Previous page" :disabled="page <= 1" @click="page--" />
+            <span class="artist-page-number" :aria-label="`Page ${page} of ${totalPages}`">{{ page }} / {{ totalPages }}</span>
+            <v-btn icon="mdi-chevron-right" variant="text" size="small" aria-label="Next page" :disabled="page >= totalPages" @click="page++" />
+            <v-btn icon="mdi-page-last" variant="text" size="small" aria-label="Last page" :disabled="page >= totalPages" @click="page = totalPages" />
+          </nav>
+        </footer>
+      </div>
+    </div>
+
+    <!-- open dialog: add new artist -->
+    <v-dialog v-model="showAddDialog" max-width="760" scrollable :persistent="addingArtist || submitting" aria-labelledby="add-artist-title">
+      <v-card class="artist-dialog">
+        <header class="artist-dialog-header">
+          <h2 id="add-artist-title">Add artist</h2>
+          <v-btn icon="mdi-close" variant="text" aria-label="Close add artist dialog" :disabled="addingArtist || submitting" @click="showAddDialog = false" />
+        </header>
+
+        <v-card-text class="artist-dialog-body artist-create-body">
           <!-- Basic Info  -->
-          <div class="flex items-center gap-3">
+          <div class="artist-form-heading">
             <h3 class="text-lg font-semibold">Basic Info</h3>
           </div>
           <v-row dense>
@@ -707,21 +877,21 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-text-field
                   label="English Name"
                   v-model="newArtist.english_name"
-                  variant="underlined"
+                  variant="outlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Korean Name"
                   v-model="newArtist.korean_name"
-                  variant="underlined"
+                  variant="outlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-select
                   label="Debut Year"
                   v-model="newArtist.debut_year"
-                  variant="underlined"
+                  variant="outlined"
                   :items="debutYears"
               />
             </v-col>
@@ -729,7 +899,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-select
                   label="Type"
                   v-model="newArtist.type"
-                  variant="underlined"
+                  variant="outlined"
                   :items="typeOptions"
                   multiple
               />
@@ -747,10 +917,9 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                   <v-text-field
                       v-model="birthText"
                       label="Birth"
-                      variant="underlined"
+                      variant="outlined"
                       readonly
                       v-bind="props"
-                      v-on="props.on"
                   />
                 </template>
                 <v-date-picker
@@ -768,63 +937,67 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-text-field
                   label="Fandom"
                   v-model="newArtist.fandom"
-                  variant="underlined"
+                  variant="outlined"
               />
             </v-col>
-            <v-col cols="9">
-              <v-select
-                  v-model="newArtist.tenant_id"
-                  :items="tenantOptions"
-                  label="Company"
-                  variant="underlined"
-                  item-title="tenant_name"
-                  item-value="id"
-                  :filter="companyFilter"
-                  :search="true"
-              />
-            </v-col>
-            <v-col cols="3" class="d-flex">
-              <v-btn color="primary"
-                     @click="showAddTenantDialog = true"
-                     small>
-                + Add
-              </v-btn>
+            <v-col cols="12">
+              <div class="company-select-row">
+                <v-autocomplete
+                    v-model="newArtist.tenant_id"
+                    :items="tenantOptions"
+                    label="Company"
+                    variant="outlined"
+                    item-title="tenant_name"
+                    item-value="id"
+                />
+                <v-btn
+                    variant="tonal"
+                    color="indigo-darken-2"
+                    prepend-icon="mdi-plus"
+                    class="text-none"
+                    :disabled="showAddTenantDialog || addingArtist"
+                    @click="showAddTenantDialog = true"
+                >
+                  Add company
+                </v-btn>
+              </div>
             </v-col>
             <!-- add new tenant -->
             <v-col cols="12" v-if="showAddTenantDialog">
-              <v-form ref="tenantForm" v-model="formValid">
+              <v-form ref="tenantForm" v-model="formValid" class="company-form" @submit.prevent="submitTenant">
                 <v-text-field
                     v-model="newTenant.tenant_name"
                     label="Tenant Name"
                     :rules="[v => !!v || 'Tenant Name is required']"
                     required
-                    variant="underlined"
+                    variant="outlined"
                     :disabled="submitting"
                 ></v-text-field>
 
                 <v-text-field
                     v-model="newTenant.website"
                     label="Website"
-                    variant="underlined"
+                    variant="outlined"
                     :disabled="submitting"
                 ></v-text-field>
 
                 <v-text-field
                     v-model="newTenant.email"
                     label="Email"
-                    variant="underlined"
+                    variant="outlined"
                     :disabled="submitting"
                     :rules="[v => !v || /.+@.+\..+/.test(v) || 'E-mail must be valid']"
                 ></v-text-field>
 
-                <v-btn color="primary"
-                       class="mr-3"
-                       @click="submitTenant"
+                <v-btn color="indigo-darken-2"
+                       class="mr-3 text-none"
+                       type="submit"
+                       :loading="submitting"
                        :disabled="!formValid || submitting"
                 >
                   Save
                 </v-btn>
-                <v-btn text
+                <v-btn variant="text" class="text-none"
                        @click="cancelTenant"
                        :disabled="submitting"
                 >
@@ -834,9 +1007,9 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
             </v-col>
             <v-col cols="12" md="6">
               <v-select
-                  label="Nation"
+                  label="Nation (required)"
                   v-model="newArtist.nation"
-                  variant="underlined"
+                  variant="outlined"
                   :items="nationOptions"
               />
             </v-col>
@@ -844,16 +1017,16 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-select
                   label="Pronouns"
                   v-model="newArtist.pronouns"
-                  variant="underlined"
+                  variant="outlined"
                   :items="pronounsOption"
               />
             </v-col>
           </v-row>
 
-          <v-divider class="my-4"></v-divider>
+          <v-divider class="artist-form-divider" />
 
           <!-- SNS Info -->
-          <div class="flex items-center gap-3">
+          <div class="artist-form-heading">
             <h3 class="text-lg font-semibold">SNS Accounts</h3>
           </div>
           <v-row dense>
@@ -861,21 +1034,21 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-text-field
                   label="Instagram ID"
                   v-model="newArtist.instagram_id"
-                  variant="underlined"
+                  variant="outlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Instagram User Name"
                   v-model="newArtist.instagram_user"
-                  variant="underlined"
+                  variant="outlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-select
                   label="Threads"
                   v-model="newArtist.threads"
-                  variant="underlined"
+                  variant="outlined"
                   :items="threadsOption"
               />
             </v-col>
@@ -883,29 +1056,43 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-text-field
                   label="TikTok ID"
                   v-model="newArtist.tiktok_id"
-                  variant="underlined"
+                  variant="outlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Bilibili ID"
                   v-model="newArtist.bilibili_id"
-                  variant="underlined"
+                  variant="outlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Weibo ID"
                   v-model="newArtist.weibo_id"
-                  variant="underlined"
+                  variant="outlined"
+              />
+            </v-col>
+            <v-col cols="12" md="6">
+              <v-text-field
+                  label="Weibo Supertalk ID"
+                  v-model.trim="newArtist.weibo_supertalk_id"
+                  variant="outlined"
+              />
+            </v-col>
+            <v-col cols="12" md="6">
+              <v-text-field
+                  label="RedNote ID"
+                  v-model.trim="newArtist.rednote_id"
+                  variant="outlined"
               />
             </v-col>
           </v-row>
 
-          <v-divider class="my-4"></v-divider>
+          <v-divider class="artist-form-divider" />
 
           <!-- Music Info -->
-          <div class="flex items-center gap-3">
+          <div class="artist-form-heading">
             <h3 class="text-lg font-semibold">
               Music
             </h3>
@@ -915,52 +1102,43 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-text-field
                   label="YouTube ID"
                   v-model="newArtist.youtube_id"
-                  variant="underlined"
+                  variant="outlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Spotify ID"
                   v-model="newArtist.spotify_id"
-                  variant="underlined"
+                  variant="outlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Apple ID"
                   v-model="newArtist.apple_id"
-                  variant="underlined"
+                  variant="outlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Melon ID"
                   v-model="newArtist.melon_id"
-                  variant="underlined"
+                  variant="outlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Genie ID"
                   v-model="newArtist.genie_id"
-                  variant="underlined"
+                  variant="outlined"
               />
             </v-col>
           </v-row>
         </v-card-text>
 
-        <v-card-actions class="justify-end">
-          <v-btn variant="text"
-                 @click="showAddDialog = false">
-            Cancel
-          </v-btn>
-          <v-btn
-              color="indigo"
-              class="text-white"
-              @click="addArtist"
-          >
-            Save
-          </v-btn>
+        <v-card-actions class="artist-dialog-actions">
+          <v-btn variant="text" class="text-none" :disabled="addingArtist || submitting" @click="showAddDialog = false">Cancel</v-btn>
+          <v-btn color="indigo-darken-2" variant="flat" class="text-none" :loading="addingArtist" :disabled="addingArtist || submitting" @click="addArtist">Add artist</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -973,367 +1151,76 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
       {{ snackbar.message }}
     </v-snackbar>
 
-    <!-- Filters -->
-    <div class="flex flex-wrap gap-4 mb-4 items-end">
-      <!-- Tenant filter -->
-      <div class="w-48 flex flex-col">
-        <label class="text-sm font-medium text-gray-700 mb-1">Tenant</label>
-        <div class="relative">
-          <select
-              v-model="filters.tenant_id"
-              class="h-[42px] w-full appearance-none border border-gray-300 rounded-md bg-white pl-3 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
-              :class="filters.tenant_id === '' ? 'text-gray-400' : 'text-gray-700'"
-          >
-            <option value="" disabled selected hidden>Select Tenant</option>
-            <option
-                v-for="tenant in tenantOptions"
-                :key="tenant.id"
-                :value="tenant.id"
-                class="text-gray-700"
-            >
-              {{ tenant.tenant_name }}
-            </option>
-          </select>
-          <span class="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-500">
-        <i class="mdi mdi-menu-down text-xl"></i>
-      </span>
-        </div>
-      </div>
-
-      <!-- Search artist name -->
-      <div class="w-64 flex flex-col">
-        <label class="text-sm font-medium text-gray-700 mb-1">Artist Name</label>
-        <div class="relative">
-      <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-500">
-        <i class="mdi mdi-magnify text-lg"></i>
-      </span>
-          <input
-              v-model="filters.english_name"
-              type="text"
-              class="h-[42px] w-full border border-gray-300 rounded-md bg-white pl-10 pr-3 text-sm text-gray-700 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
-              placeholder="Search artist..."
-              @keydown.enter="onFilterChange"
-          />
-        </div>
-      </div>
-
-      <!-- Search Korean artist name -->
-      <div class="w-64 flex flex-col">
-        <label class="text-sm font-medium text-gray-700 mb-1">Korean Name</label>
-        <div class="relative">
-      <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-500">
-        <i class="mdi mdi-magnify text-lg"></i>
-      </span>
-          <input
-              v-model="filters.korean_name"
-              type="text"
-              class="h-[42px] w-full border border-gray-300 rounded-md bg-white pl-10 pr-3 text-sm text-gray-700 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
-              placeholder="Search Korean name..."
-              @keydown.enter="onFilterChange"
-          />
-        </div>
-      </div>
-
-      <!-- Search group members (Input + Filterable Dropdown) -->
-      <div class="w-64 flex flex-col">
-        <label class="text-sm font-medium text-gray-700 mb-1">
-          Belonged Group
-        </label>
-
-        <div
-            class="relative"
-            @keydown.esc="closeGroupDropdown"
-            @focusout="handleGroupFocusOut"
-        >
-          <div class="relative">
-        <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-500">
-          <i class="mdi mdi-magnify text-lg"></i>
-        </span>
-
-            <input
-                type="text"
-                :value="groupDisplayValue"
-                :disabled="groupLoading"
-                :aria-expanded="groupDropdownOpen"
-                aria-label="Filter artists by group"
-                :placeholder="groupLoading ? 'Loading...' : 'All Groups'"
-                class="h-[42px] w-full border border-gray-300 rounded-md bg-white pl-10 pr-14 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
-                :class="selectedFilterGroup && !isTypingGroup ? 'text-gray-700' : 'text-gray-700 placeholder:text-gray-400'"
-                @focus="openGroupDropdown"
-                @click="openGroupDropdown"
-                @input="onGroupInput($event.target.value)"
-            />
-
-            <!-- 清除已選 group 按鈕 -->
-            <button
-                v-if="filters.group_id"
-                type="button"
-                aria-label="Clear selected group"
-                class="absolute right-8 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition"
-                @mousedown.prevent="selectFilterGroup('')"
-            >
-              <i class="mdi mdi-close-circle text-base"></i>
-            </button>
-
-            <button
-                type="button"
-                tabindex="-1"
-                aria-label="Toggle group dropdown"
-                class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
-                @mousedown.prevent="toggleGroupDropdown"
-            >
-              <i class="mdi mdi-menu-down text-xl"></i>
-            </button>
-          </div>
-
-          <div
-              v-if="groupDropdownOpen"
-              class="absolute z-50 mt-1 w-full max-h-60 overflow-y-auto rounded-md border border-gray-300 bg-white shadow-lg py-1"
-          >
-            <button
-                type="button"
-                class="block w-full px-3 py-2 text-left text-sm text-gray-500 hover:bg-indigo-50 focus:bg-indigo-50"
-                @mousedown.prevent="selectFilterGroup('')"
-            >
-              All Groups
-            </button>
-
-            <button
-                v-for="group in filteredGroupOptions"
-                :key="group.id"
-                type="button"
-                class="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-indigo-50 focus:bg-indigo-50"
-                :class="{ 'bg-indigo-50 font-medium text-indigo-700': filters.group_id === group.id }"
-                @mousedown.prevent="selectFilterGroup(group.id)"
-            >
-              {{ group.english_name }}{{ group.korean_name ? ` (${group.korean_name})` : '' }}
-            </button>
-
-            <p
-                v-if="groupQuery.trim() && !filteredGroupOptions.length"
-                role="status"
-                class="px-3 py-2 text-sm text-gray-500"
-            >
-              No matching groups
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Type filter -->
-      <div class="w-32 flex flex-col">
-        <label class="text-sm font-medium text-gray-700 mb-1">Type</label>
-        <div class="relative">
-          <select
-              v-model="filters.type"
-              class="h-[42px] w-full appearance-none border border-gray-300 rounded-md bg-white pl-3 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
-              :class="filters.type === '' ? 'text-gray-400' : 'text-gray-700'"
-          >
-            <option value="" disabled selected hidden>Select Type</option>
-            <option value="Musician" class="text-gray-700">Musician</option>
-            <option value="Actor" class="text-gray-700">Actor</option>
-          </select>
-          <span class="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-500">
-        <i class="mdi mdi-menu-down text-xl"></i>
-      </span>
-        </div>
-      </div>
-
-      <!-- Pronouns filter -->
-      <div class="w-32 flex flex-col">
-        <label class="text-sm font-medium text-gray-700 mb-1">Pronouns</label>
-        <div class="relative">
-          <select
-              v-model="filters.pronouns"
-              class="h-[42px] w-full appearance-none border border-gray-300 rounded-md bg-white pl-3 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
-              :class="filters.pronouns === '' ? 'text-gray-400' : 'text-gray-700'"
-          >
-            <option value="" disabled selected hidden>C/F/M</option>
-            <option value="C" class="text-gray-700">Group</option>
-            <option value="F" class="text-gray-700">Female</option>
-            <option value="M" class="text-gray-700">Male</option>
-          </select>
-          <span class="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-500">
-        <i class="mdi mdi-menu-down text-xl"></i>
-      </span>
-        </div>
-      </div>
-
-      <!-- Birth year filter -->
-      <div class="w-32 flex flex-col">
-        <label class="text-sm font-medium text-gray-700 mb-1">Birth Year</label>
-        <div class="relative">
-          <select
-              v-model="filters.birth_year"
-              class="h-[42px] w-full appearance-none border border-gray-300 rounded-md bg-white pl-3 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
-              :class="filters.birth_year === '' ? 'text-gray-400' : 'text-gray-700'"
-          >
-            <option value="" disabled selected hidden>Select Year</option>
-            <option
-                v-for="year in birthYears"
-                :key="year"
-                :value="year"
-                class="text-gray-700"
-            >
-              {{ year }}
-            </option>
-          </select>
-          <span class="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-500">
-        <i class="mdi mdi-menu-down text-xl"></i>
-      </span>
-        </div>
-      </div>
-
-      <!-- Reset button -->
-      <button
-          type="button"
-          class="h-[42px] px-4 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
-          @click="resetFilters"
-      >
-        Reset
-      </button>
-
-      <!-- Submit button -->
-      <button
-          type="button"
-          class="h-[42px] px-4 text-sm font-medium rounded-md bg-gray-800 text-white hover:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
-          @click="onFilterChange"
-      >
-        Submit
-      </button>
-    </div>
-
-    <!-- Table -->
-    <div class="overflow-x-auto bg-white rounded-lg shadow">
-      <table class="min-w-full text-sm text-gray-700">
-        <thead class="bg-gray-100 text-left text-gray-600 uppercase text-xs">
-        <tr>
-          <th class="w-32 px-4 py-2 text-left">Artist Id</th>
-          <th class="w-32 px-4 py-2 text-left">Image</th>
-          <th class="w-32 px-4 py-2 text-left">EN Name</th>
-          <th class="w-32 px-4 py-2 text-left">KR Name</th>
-          <th class="w-32 px-4 py-2 text-left">Debut Year</th>
-          <th class="w-32 px-4 py-2 text-left">Birth</th>
-          <th class="w-32 px-4 py-2 text-left">Belong Tenant</th>
-          <th class="w-32 px-4 py-2 text-left">Pronouns</th>
-          <th class="w-32 px-4 py-2 text-left">Type</th>
-          <th class="w-32 px-4 py-2 text-left">Status</th>
-          <th class="w-32 px-4 py-2 text-left">Actions</th>
-        </tr>
-        </thead>
-        <tbody>
-        <tr v-for="a in artists"
-            :key="a.artist_id"
-            class="border-t hover:bg-gray-50 transition">
-          <td class="px-4 py-2 font-mono">{{ a.artist_id || '-' }}</td>
-          <td class="px-4 py-2">
-            <img
-                v-if="a.image"
-                :src="a.image"
-                alt="artist"
-                class="h-10 w-10 rounded object-cover"
-            />
-            <span v-else>-</span>
-          </td>
-          <td class="px-4 py-2">{{ a.artist_en_name || '-' }}</td>
-          <td class="px-4 py-2">{{ a.artist_kr_name || '-' }}</td>
-          <td class="px-4 py-2">{{ a.debut || '-' }}</td>
-          <td class="px-4 py-2">{{ formatDate(a.birth) || '-' }}</td>
-          <td class="px-4 py-2">{{ a.belong_tenant || '-' }}</td>
-          <td class="px-4 py-2">{{ a.pronouns || '-' }}</td>
-          <td class="px-4 py-2 capitalize">
-            <div v-if="a.type && a.type.length" class="flex flex-wrap gap-1">
-              <span
-                  v-for="t in a.type"
-                  :key="t"
-                  class="px-2 py-1 rounded text-xs font-medium"
-                  :class="typeClass(t)"
-              >
-                {{ t }}
-              </span>
-            </div>
-            <span v-else>-</span>
-          </td>
-          <td class="px-4 py-2">{{ a.is_active === null ? '-' : (a.is_active ? 'Active' : 'Inactive') }}</td>
-          <td class="px-4 py-2 flex gap-2">
-            <button
-                @click.stop="viewArtistDetail(a.id)"
-                class="px-2 py-1 rounded text-xs font-medium cursor-pointer border border-green-600 text-green-600 hover:bg-green-50 transition"
-            >
-              Update
-            </button>
-            <button
-                v-if="a.is_active !== null"
-                @click.stop="openChangeStatusDialog(a)"
-                class="px-2 py-1 rounded text-xs font-medium cursor-pointer border border-red-600 text-red-600 hover:bg-red-50 transition"
-                :class="a.is_active
-                  ? 'border border-red-600 text-red-600 hover:bg-red-50'
-                  : 'border border-blue-600 text-blue-600 hover:bg-blue-50'"
-            >
-              {{ a.is_active ? 'Inactive' : 'Active' }}
-            </button>
-          </td>
-        </tr>
-        <tr v-if="!loading && artists.length === 0">
-          <td colspan="6" class="text-center text-gray-500 py-6">No artists found</td>
-        </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Confirm change artist's status dialog -->
-    <v-dialog v-model="deleteDialog" persistent max-width="400">
-      <v-card>
-        <v-card-title class="text-h6">Status Changing Confirmation</v-card-title>
+    <v-dialog v-model="deleteDialog" persistent max-width="420" aria-labelledby="artist-status-title">
+      <v-card class="artist-dialog">
+        <header class="artist-dialog-header">
+          <h2 id="artist-status-title">{{ selectedArtistStatus ? "Deactivate artist?" : "Activate artist?" }}</h2>
+        </header>
         <v-card-text>
-          Are you sure you want to
-          <b>{{ selectedArtistStatus === 'active' ? 'Activate' : 'Inactivate' }}</b> <b>{{ selectedArtistName }}</b>?
+          <strong>{{ selectedArtistName }}</strong> will be marked as {{ selectedArtistStatus ? "inactive" : "active" }}.
         </v-card-text>
-        <v-card-actions class="justify-end">
-          <v-btn @click="deleteDialog = false">Cancel</v-btn>
-          <v-btn
-              :color="selectedArtistStatus === 'active' ? 'red' : 'blue'"
-              @click="confirmChangeStatus"
-          >
-            Confirm
+        <v-card-actions class="artist-dialog-actions">
+          <v-btn variant="text" class="text-none" :disabled="changingStatus" @click="deleteDialog = false">Cancel</v-btn>
+          <v-btn :color="selectedArtistStatus ? 'error' : 'indigo-darken-2'" variant="flat" class="text-none" :loading="changingStatus" @click="confirmChangeStatus">
+            {{ selectedArtistStatus ? "Deactivate" : "Activate" }}
           </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
-    <!-- Artist Details Dialog -->
-    <v-dialog v-model="showDialog" max-width="800px">
-      <v-card>
-        <v-card-title class="text-h6 flex justify-between items-center">
-          Artist Details
-        </v-card-title>
-
-        <v-card-text>
-          <v-skeleton-loader v-if="dialogLoading" type="card"/>
-
-          <div v-else class="space-y-8">
-            <!-- Basic Info Section -->
+    <v-dialog v-model="showDialog" max-width="840" scrollable :persistent="Boolean(savingSection) || uploading" aria-labelledby="artist-detail-title">
+      <v-card class="artist-dialog">
+        <header class="artist-dialog-header">
+          <div class="artist-detail-title">
+            <v-avatar v-if="selectedArtist.id" rounded="lg" size="48" class="artist-avatar">
+              <v-img v-if="selectedArtist.image" :src="selectedArtist.image" alt="" cover>
+                <template #error>{{ artistInitial(selectedArtist) }}</template>
+              </v-img>
+              <span v-else>{{ artistInitial(selectedArtist) }}</span>
+            </v-avatar>
             <div>
-              <div class="flex justify-between items-center mb-2">
-                <!-- Title -->
-                <div class="flex items-center gap-3">
-                  <h3 class="text-lg font-semibold">Basic Info</h3>
+              <h2 id="artist-detail-title">{{ selectedArtist.id ? artistName(selectedArtist) : "Artist details" }}</h2>
+              <p v-if="selectedArtist.id">{{ [selectedArtist.artist_kr_name !== selectedArtist.artist_en_name ? selectedArtist.artist_kr_name : null, selectedArtist.artist_id ? `#${selectedArtist.artist_id}` : null].filter(Boolean).join(" · ") }}</p>
+            </div>
+          </div>
+          <v-btn icon="mdi-close" variant="text" aria-label="Close artist details" :disabled="Boolean(savingSection) || uploading" @click="showDialog = false" />
+        </header>
+
+        <v-tabs v-if="!detailLoading && !detailError" v-model="activeSection" color="indigo-darken-2" class="artist-detail-tabs" show-arrows>
+          <v-tab v-for="section in detailSections" :id="`artist-tab-${section.key}`" :key="section.key" :value="section.key" :aria-controls="`artist-panel-${section.key}`" class="text-none">
+            {{ section.title }}
+            <span v-if="editSection[section.key]" class="edit-dot" aria-label="Editing" />
+          </v-tab>
+        </v-tabs>
+
+        <v-card-text class="artist-dialog-body">
+          <v-skeleton-loader v-if="detailLoading" type="heading, paragraph, paragraph" role="status" aria-label="Loading artist details" />
+          <v-alert v-else-if="detailError" type="error" variant="tonal">Could not load the artist details.</v-alert>
+
+          <div v-else>
+            <section v-show="activeSection === 'basic'" id="artist-panel-basic" role="tabpanel" aria-labelledby="artist-tab-basic">
+              <div class="artist-section-heading">
+                <div class="artist-section-title">
+                  <h3>Basic info</h3>
                   <StatusChip :edit="editSection.basic"/>
                 </div>
                 <!-- StatusChip & edit icon -->
                 <div class="flex gap-2">
                   <v-btn
-                      icon
-                      variant="text"
-                      @click="startEdit('basic')"
                       v-if="!editSection.basic"
+                      prepend-icon="mdi-pencil-outline"
+                      variant="tonal"
+                      color="indigo-darken-2"
+                      class="text-none"
+                      :disabled="Boolean(savingSection) || uploading"
+                      @click="startEdit('basic')"
                   >
-                    <v-icon>mdi-pencil</v-icon>
+                    Edit
                   </v-btn>
 
                   <div v-if="editSection.basic" class="flex gap-2">
-                    <v-btn size="small" color="success" @click="saveSection('basic')">Save</v-btn>
-                    <v-btn size="small" color="error" @click="cancelSection('basic')">Cancel</v-btn>
+                    <v-btn variant="text" class="text-none" :disabled="Boolean(savingSection) || uploading" @click="cancelSection('basic')">Cancel</v-btn>
+                    <v-btn color="indigo-darken-2" variant="flat" class="text-none" :loading="savingSection === 'basic'" :disabled="Boolean(savingSection) || uploading" @click="saveSection('basic')">Save</v-btn>
                   </div>
                 </div>
               </div>
@@ -1344,8 +1231,8 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.artist_id"
                         label="Artist ID"
-                        variant="underlined"
-                        :readonly="!editSection.basic"
+                        variant="outlined"
+                        :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="6">
@@ -1354,8 +1241,8 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                       <v-text-field
                           v-model="selectedArtist.tenant_name"
                           label="Company"
-                          variant="underlined"
-                          :readonly="!editSection.basic"
+                          variant="outlined"
+                          :readonly="!editSection.basic || Boolean(savingSection)"
                       />
                     </template>
                     <template v-else>
@@ -1364,7 +1251,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                           v-model="selectedArtist.tenant_id"
                           :items="tenantOptions"
                           label="Company"
-                          variant="underlined"
+                          variant="outlined"
                           dense
                           item-title="tenant_name"
                           item-value="id"
@@ -1375,16 +1262,16 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.artist_en_name"
                         label="English Name"
-                        variant="underlined"
-                        :readonly="!editSection.basic"
+                        variant="outlined"
+                        :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="6">
                     <v-text-field
                         v-model="selectedArtist.artist_kr_name"
                         label="Korean Name"
-                        variant="underlined"
-                        :readonly="!editSection.basic"
+                        variant="outlined"
+                        :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="12">
@@ -1393,7 +1280,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                       <v-text-field
                           :model-value="belongGroupNames"
                           label="Belong Groups"
-                          variant="underlined"
+                          variant="outlined"
                           readonly
                       />
                     </template>
@@ -1420,7 +1307,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                           label="Aliases"
                           multiple
                           chips
-                          variant="underlined"
+                          variant="outlined"
                           readonly
                       />
                     </template>
@@ -1431,7 +1318,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                           label="Aliases"
                           multiple
                           chips
-                          variant="underlined"
+                          variant="outlined"
                           closable-chips
                           hint="Press Enter to add"
                           persistent-hint
@@ -1444,8 +1331,8 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                         v-model="selectedArtist.debut"
                         :items="debutYears"
                         label="Debut Year"
-                        variant="underlined"
-                        :readonly="!editSection.basic"
+                        variant="outlined"
+                        :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="3">
@@ -1454,8 +1341,8 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                         :items="typeOptions"
                         label="Type"
                         multiple
-                        variant="underlined"
-                        :readonly="!editSection.basic"
+                        variant="outlined"
+                        :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="3">
@@ -1463,8 +1350,8 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                         v-model="selectedArtist.nation"
                         :items="nationOptions"
                         label="Nation"
-                        variant="underlined"
-                        :readonly="!editSection.basic"
+                        variant="outlined"
+                        :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="3">
@@ -1474,9 +1361,9 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                             v-model="selectedArtist.pronouns"
                             :items="pronounsOption"
                             label="Pronouns"
-                            variant="underlined"
+                            variant="outlined"
                             v-bind="props"
-                            :readonly="!editSection.basic"
+                            :readonly="!editSection.basic || Boolean(savingSection)"
                         />
                       </template>
                       <span>C for groups, F for female, M for male</span>
@@ -1491,10 +1378,9 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                         <v-text-field
                             v-model="formattedBirth"
                             label="Birth"
-                            :readonly="!editSection.basic"
-                            variant="underlined"
+                            :readonly="!editSection.basic || Boolean(savingSection)"
+                            variant="outlined"
                             v-bind="editSection.basic ? props : {}"
-                            v-on="editSection.basic ? props.on : {}"
                         />
                       </template>
                       <v-date-picker
@@ -1513,8 +1399,8 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.fandom"
                         label="Fandom"
-                        variant="underlined"
-                        :readonly="!editSection.basic"
+                        variant="outlined"
+                        :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="12">
@@ -1523,17 +1409,17 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                       <v-text-field
                           v-model="selectedArtist.image"
                           label="Profile Image"
-                          variant="underlined"
+                          variant="outlined"
                           readonly
                       />
                     </template>
                     <template v-else>
                       <!-- Edit Mode -->
-                      <div class="d-flex align-center gap-2">
+                      <div class="artist-image-fields">
                         <v-text-field
                             v-model="selectedArtist.image"
                             label="Profile Image URL"
-                            variant="underlined"
+                            variant="outlined"
                             readonly
                             class="flex-1"
                         />
@@ -1563,30 +1449,31 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                   </v-col>
                 </v-row>
               </div>
-            </div>
+            </section>
 
-            <!-- SNS Section -->
-            <div>
-              <div class="flex justify-between items-center mb-2">
-                <!-- Title -->
-                <div class="flex items-center gap-3">
-                  <h3 class="text-lg font-semibold">SNS Info</h3>
+            <section v-show="activeSection === 'sns'" id="artist-panel-sns" role="tabpanel" aria-labelledby="artist-tab-sns">
+              <div class="artist-section-heading">
+                <div class="artist-section-title">
+                  <h3>SNS accounts</h3>
                   <StatusChip :edit="editSection.sns"/>
                 </div>
                 <!-- StatusChip & edit icon -->
                 <div class="flex gap-2">
                   <v-btn
-                      icon
-                      variant="text"
-                      @click="startEdit('sns')"
                       v-if="!editSection.sns"
+                      prepend-icon="mdi-pencil-outline"
+                      variant="tonal"
+                      color="indigo-darken-2"
+                      class="text-none"
+                      :disabled="Boolean(savingSection) || uploading"
+                      @click="startEdit('sns')"
                   >
-                    <v-icon>mdi-pencil</v-icon>
+                    Edit
                   </v-btn>
 
                   <div v-if="editSection.sns" class="flex gap-2">
-                    <v-btn size="small" color="success" @click="saveSection('sns')">Save</v-btn>
-                    <v-btn size="small" color="error" @click="cancelSection('sns')">Cancel</v-btn>
+                    <v-btn variant="text" class="text-none" :disabled="Boolean(savingSection) || uploading" @click="cancelSection('sns')">Cancel</v-btn>
+                    <v-btn color="indigo-darken-2" variant="flat" class="text-none" :loading="savingSection === 'sns'" :disabled="Boolean(savingSection) || uploading" @click="saveSection('sns')">Save</v-btn>
                   </div>
                 </div>
               </div>
@@ -1598,16 +1485,16 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.instagram_id"
                         label="Instagram ID"
-                        variant="underlined"
-                        :readonly="!editSection.sns"
+                        variant="outlined"
+                        :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="6">
                     <v-text-field
                         v-model="selectedArtist.instagram_user"
                         label="Instagram User Name"
-                        variant="underlined"
-                        :readonly="!editSection.sns"
+                        variant="outlined"
+                        :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="6">
@@ -1615,60 +1502,77 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                         v-model="selectedArtist.threads"
                         :items="threadsOption"
                         label="Threads"
-                        variant="underlined"
-                        :readonly="!editSection.sns"
+                        variant="outlined"
+                        :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="6">
                     <v-text-field
                         v-model="selectedArtist.tiktok_id"
                         label="Tiktok ID"
-                        variant="underlined"
-                        :readonly="!editSection.sns"
+                        variant="outlined"
+                        :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="6">
                     <v-text-field
                         v-model="selectedArtist.bilibili_id"
                         label="Bilibili ID"
-                        variant="underlined"
-                        :readonly="!editSection.sns"
+                        variant="outlined"
+                        :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="6">
                     <v-text-field
                         v-model="selectedArtist.weibo_id"
                         label="Weibo ID"
-                        variant="underlined"
-                        :readonly="!editSection.sns"
+                        variant="outlined"
+                        :readonly="!editSection.sns || Boolean(savingSection)"
+                    />
+                  </v-col>
+                  <v-col cols="12" md="6">
+                    <v-text-field
+                        v-model.trim="selectedArtist.weibo_supertalk_id"
+                        label="Weibo Supertalk ID"
+                        variant="outlined"
+                        :readonly="!editSection.sns || Boolean(savingSection)"
+                    />
+                  </v-col>
+                  <v-col cols="12" md="6">
+                    <v-text-field
+                        v-model.trim="selectedArtist.rednote_id"
+                        label="RedNote ID"
+                        variant="outlined"
+                        :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
                 </v-row>
               </div>
-            </div>
+            </section>
 
-            <!-- Music Section -->
-            <div>
-              <div class="flex justify-between items-center mb-2">
-                <!-- Title -->
-                <div class="flex items-center gap-3">
-                  <h3 class="text-lg font-semibold">Music Info</h3>
+            <section v-show="activeSection === 'music'" id="artist-panel-music" role="tabpanel" aria-labelledby="artist-tab-music">
+              <div class="artist-section-heading">
+                <div class="artist-section-title">
+                  <h3>Music platforms</h3>
                   <StatusChip :edit="editSection.music"/>
                 </div>
                 <!-- StatusChip & edit icon -->
                 <div class="flex gap-2">
                   <v-btn
-                      icon
-                      variant="text"
-                      @click="startEdit('music')"
                       v-if="!editSection.music"
+                      prepend-icon="mdi-pencil-outline"
+                      variant="tonal"
+                      color="indigo-darken-2"
+                      class="text-none"
+                      :disabled="Boolean(savingSection) || uploading"
+                      @click="startEdit('music')"
                   >
-                    <v-icon>mdi-pencil</v-icon>
+                    Edit
                   </v-btn>
 
                   <div v-if="editSection.music" class="flex gap-2">
-                    <v-btn size="small" color="success" @click="saveSection('music')">Save</v-btn>
-                    <v-btn size="small" color="error" @click="cancelSection('music')">Cancel</v-btn>
+                    <v-btn variant="text" class="text-none" :disabled="Boolean(savingSection) || uploading" @click="cancelSection('music')">Cancel</v-btn>
+                    <v-btn color="indigo-darken-2" variant="flat" class="text-none" :loading="savingSection === 'music'" :disabled="Boolean(savingSection) || uploading" @click="saveSection('music')">Save</v-btn>
                   </div>
                 </div>
               </div>
@@ -1679,86 +1583,504 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.youtube_id"
                         label="YouTube ID"
-                        variant="underlined"
-                        :readonly="!editSection.music"
+                        variant="outlined"
+                        :readonly="!editSection.music || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="6">
                     <v-text-field
                         v-model="selectedArtist.spotify_id"
                         label="Spotify ID"
-                        variant="underlined"
-                        :readonly="!editSection.music"
+                        variant="outlined"
+                        :readonly="!editSection.music || Boolean(savingSection)"
                     />
                   </v-col>
                    <v-col cols="12" md="6">
                     <v-text-field
                         v-model="selectedArtist.apple_id"
                         label="Apple ID"
-                        variant="underlined"
-                        :readonly="!editSection.music"
+                        variant="outlined"
+                        :readonly="!editSection.music || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="6">
                     <v-text-field
                         v-model="selectedArtist.melon_id"
                         label="Melon ID"
-                        variant="underlined"
-                        :readonly="!editSection.music"
+                        variant="outlined"
+                        :readonly="!editSection.music || Boolean(savingSection)"
                     />
                   </v-col>
                   <v-col cols="12" md="6">
                     <v-text-field
                         v-model="selectedArtist.genie_id"
                         label="Genie ID"
-                        variant="underlined"
-                        :readonly="!editSection.music"
+                        variant="outlined"
+                        :readonly="!editSection.music || Boolean(savingSection)"
                     />
                   </v-col>
                 </v-row>
               </div>
-            </div>
+            </section>
           </div>
-
         </v-card-text>
       </v-card>
     </v-dialog>
-
-    <!-- Pagination -->
-    <div class="flex justify-between items-center mt-4 flex-wrap gap-2">
-      <!-- per page limit -->
-      <div class="flex items-center gap-2">
-        <span class="text-sm text-gray-600">Rows per page:</span>
-        <select v-model="limit" class="border border-gray-300 rounded px-2 py-1">
-          <option v-for="n in [5, 10, 20, 50]" :key="n" :value="n">{{ n }}</option>
-        </select>
-      </div>
-
-      <!-- pagination -->
-      <div class="flex items-center gap-2">
-        <button @click="page = 1" :disabled="page === 1"
-                class="px-3 py-1 rounded border hover:bg-gray-100 disabled:opacity-50">« First
-        </button>
-        <button @click="page = page - 1" :disabled="page === 1"
-                class="px-3 py-1 rounded border hover:bg-gray-100 disabled:opacity-50">‹ Prev
-        </button>
-
-        <span class="text-sm text-gray-600">Page {{ page }} of {{ totalPages }}</span>
-
-        <button @click="page = page + 1" :disabled="page === totalPages"
-                class="px-3 py-1 rounded border hover:bg-gray-100 disabled:opacity-50">Next ›
-        </button>
-        <button @click="page = totalPages" :disabled="page === totalPages"
-                class="px-3 py-1 rounded border hover:bg-gray-100 disabled:opacity-50">Last »
-        </button>
-      </div>
-      <!-- Loading -->
-      <div v-if="loading" class="text-center py-6 text-gray-500">Loading...</div>
-    </div>
-
-  </div>
+  </section>
 </template>
 
 <style scoped>
+.artist-page,
+.artist-dialog {
+  --artist-divider: rgba(var(--v-theme-on-surface), 0.12);
+  --artist-muted: rgba(var(--v-theme-on-surface), 0.7);
+  --artist-tint: rgba(99, 102, 241, 0.12);
+}
 
+.artist-page {
+  min-height: 100%;
+  padding: clamp(1rem, 3vw, 2.5rem);
+  background: color-mix(in srgb, rgb(var(--v-theme-background)), #6276a0 5%);
+  color: rgb(var(--v-theme-on-background));
+}
+
+.artist-shell {
+  max-width: 90rem;
+  margin-inline: auto;
+  container-type: inline-size;
+}
+
+.artist-heading,
+.artist-pagination,
+.artist-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.artist-heading {
+  flex-wrap: wrap;
+  margin-block-end: 1.4rem;
+}
+
+.artist-heading h1,
+.artist-dialog-header h2 {
+  margin: 0;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+
+.artist-heading h1 {
+  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  line-height: 1.15;
+}
+
+.artist-directory {
+  border: 1px solid var(--artist-divider);
+  border-radius: 1.15rem;
+  border-top: 3px solid #5252bd;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+}
+
+.artist-row-actions,
+.artist-pager,
+.artist-page-size,
+.artist-identity,
+.artist-detail-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.artist-heading .v-btn,
+.artist-row-actions .v-btn,
+.artist-pager .v-btn,
+.artist-dialog-actions .v-btn {
+  min-height: 44px;
+}
+
+.artist-list-state {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  padding: 1.25rem;
+}
+
+.artist-list-state .v-skeleton-loader {
+  width: 100%;
+}
+
+.artist-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: 0.875rem;
+}
+
+.artist-table th,
+.artist-table td {
+  padding: 0.8rem clamp(0.45rem, 1.25cqw, 1rem);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.artist-table thead {
+  background: rgba(var(--v-theme-on-surface), 0.035);
+}
+
+.artist-table thead th,
+.artist-mobile-label {
+  color: var(--artist-muted);
+  font-size: 0.77rem;
+  font-weight: 650;
+}
+
+.artist-table tbody tr + tr {
+  border-top: 1px solid var(--artist-divider);
+}
+
+.artist-identity,
+.artist-detail-title {
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.artist-avatar {
+  flex: none;
+  background: var(--artist-tint);
+  color: rgb(var(--v-theme-on-surface));
+  font-weight: 700;
+}
+
+.artist-name,
+.artist-dates {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.artist-name strong {
+  font-size: 0.95rem;
+  line-height: 1.25;
+}
+
+.artist-name small,
+.artist-dates small,
+.artist-page-range,
+.artist-page-size,
+.artist-dialog-header p {
+  color: var(--artist-muted);
+  font-weight: 400;
+}
+
+.artist-name .artist-korean-name {
+  color: inherit;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.artist-number,
+.artist-page-number,
+.artist-page-range {
+  font-variant-numeric: tabular-nums;
+}
+
+.artist-type-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.artist-type-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.14rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.artist-type-chip {
+  background: rgba(var(--v-theme-on-surface), 0.07);
+}
+
+.artist-type-actor {
+  background: rgba(124, 77, 196, 0.13);
+}
+
+.artist-type-musician {
+  background: rgba(54, 124, 202, 0.14);
+}
+
+.artist-table .artist-actions-heading {
+  text-align: end;
+}
+
+.artist-row-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.15rem;
+}
+
+.artist-mobile-label {
+  display: none;
+}
+
+.artist-pagination {
+  flex-wrap: wrap;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--artist-divider);
+  font-size: 0.85rem;
+}
+
+.artist-page-size select {
+  min-height: 44px;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--artist-divider);
+  border-radius: 0.5rem;
+  color: rgb(var(--v-theme-on-surface));
+  background: rgb(var(--v-theme-surface));
+}
+
+.artist-pager {
+  gap: 0.15rem;
+}
+
+.artist-dialog.v-card {
+  border-radius: 1rem;
+}
+
+.artist-dialog-header {
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--artist-divider);
+}
+
+.artist-dialog-header h2 {
+  font-size: 1.35rem;
+  line-height: 1.25;
+}
+
+.artist-dialog-header p {
+  margin: 0.2rem 0 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.artist-dialog-actions {
+  justify-content: flex-end;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--artist-divider);
+}
+
+.artist-dialog-body {
+  overflow-x: hidden;
+}
+
+.artist-detail-tabs {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--artist-divider);
+}
+
+.edit-dot {
+  width: 0.42rem;
+  height: 0.42rem;
+  margin-inline-start: 0.45rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.company-select-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.65rem;
+}
+
+.company-select-row .v-btn {
+  margin-top: 0.375rem;
+  min-height: 44px;
+}
+
+.company-form {
+  padding: 1rem;
+  border: 1px solid var(--artist-divider);
+  border-radius: 0.75rem;
+}
+
+.artist-image-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: start;
+  gap: 0.5rem;
+}
+
+@container (max-width: 830px) {
+  .artist-table,
+  .artist-table tbody {
+    display: block;
+  }
+
+  .artist-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .artist-table tbody {
+    display: grid;
+    gap: 0.7rem;
+    padding: 0.75rem;
+  }
+
+  .artist-table tbody tr,
+  .artist-table tbody tr + tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    padding: 0.85rem;
+    border: 1px solid var(--artist-divider);
+    border-radius: 0.85rem;
+  }
+
+  .artist-table tbody th,
+  .artist-table tbody td {
+    display: block;
+    padding: 0;
+  }
+
+  .artist-table .artist-identity-cell,
+  .artist-table .artist-actions-cell {
+    grid-column: 1 / -1;
+  }
+
+  .artist-table .artist-actions-cell {
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--artist-divider);
+  }
+
+  .artist-mobile-label {
+    display: block;
+    margin-bottom: 0.22rem;
+  }
+}
+
+@container (max-width: 510px) {
+  .artist-pager {
+    margin-inline-start: auto;
+  }
+}
+
+@media (max-width: 599px) {
+  .company-select-row,
+  .artist-image-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.artist-heading-title {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.artist-heading-title p {
+  margin-block: 0.25rem 0;
+  color: var(--artist-muted);
+  font-size: 0.875rem;
+}
+
+.artist-heading-icon {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border: 1px solid var(--artist-divider);
+  border-radius: 0.85rem;
+  background: var(--artist-tint);
+}
+
+.artist-add-button {
+  border-radius: 0.65rem;
+}
+
+.artist-table tbody tr:hover,
+.artist-table tbody tr:focus-within {
+  background: rgba(var(--v-theme-on-surface), 0.026);
+}
+
+.artist-table tbody tr {
+  transition: background-color 140ms ease;
+}
+
+.artist-empty-state {
+  min-height: 13rem;
+  align-content: center;
+  justify-items: center;
+  color: var(--artist-muted);
+  text-align: center;
+}
+
+.artist-section-heading,
+.artist-section-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.artist-section-heading {
+  justify-content: space-between;
+  margin-bottom: 1.1rem;
+}
+
+.artist-section-heading h3,
+.artist-form-heading h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.artist-form-heading {
+  padding-bottom: 0.85rem;
+}
+
+.artist-form-divider {
+  margin-block: 1.1rem 1.4rem;
+}
+
+.artist-create-body,
+.artist-dialog-body {
+  background: color-mix(in srgb, rgb(var(--v-theme-surface)), #6276a0 2%);
+}
+
+.artist-detail-tabs {
+  padding-inline: 0.65rem;
+}
+
+.artist-detail-tabs .v-tab {
+  min-width: 5rem;
+}
+
+.artist-dialog-header .v-btn {
+  flex: none;
+}
+
+@container (max-width: 510px) {
+  .artist-pagination {
+    gap: 0.5rem;
+  }
+
+  .artist-pager {
+    justify-content: space-between;
+    width: 100%;
+    margin-inline-start: 0;
+  }
+}
 </style>
