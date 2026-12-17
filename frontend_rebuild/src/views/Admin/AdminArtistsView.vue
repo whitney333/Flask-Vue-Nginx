@@ -877,21 +877,21 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-text-field
                   label="English Name"
                   v-model="newArtist.english_name"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Korean Name"
                   v-model="newArtist.korean_name"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-select
                   label="Debut Year"
                   v-model="newArtist.debut_year"
-                  variant="outlined"
+                  variant="underlined"
                   :items="debutYears"
               />
             </v-col>
@@ -899,7 +899,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-select
                   label="Type"
                   v-model="newArtist.type"
-                  variant="outlined"
+                  variant="underlined"
                   :items="typeOptions"
                   multiple
               />
@@ -917,7 +917,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                   <v-text-field
                       v-model="birthText"
                       label="Birth"
-                      variant="outlined"
+                      variant="underlined"
                       readonly
                       v-bind="props"
                   />
@@ -937,7 +937,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-text-field
                   label="Fandom"
                   v-model="newArtist.fandom"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12">
@@ -946,7 +946,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     v-model="newArtist.tenant_id"
                     :items="tenantOptions"
                     label="Company"
-                    variant="outlined"
+                    variant="underlined"
                     item-title="tenant_name"
                     item-value="id"
                 />
@@ -970,14 +970,14 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     label="Tenant Name"
                     :rules="[v => !!v || 'Tenant Name is required']"
                     required
-                    variant="outlined"
+                    variant="underlined"
                     :disabled="submitting"
                 ></v-text-field>
 
                 <v-text-field
                     v-model="newTenant.website"
                     label="Website"
-                    variant="outlined"
+                    variant="underlined"
                     :disabled="submitting"
                 ></v-text-field>
 
@@ -1009,7 +1009,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-select
                   label="Nation (required)"
                   v-model="newArtist.nation"
-                  variant="outlined"
+                  variant="underlined"
                   :items="nationOptions"
               />
             </v-col>
@@ -1017,7 +1017,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-select
                   label="Pronouns"
                   v-model="newArtist.pronouns"
-                  variant="outlined"
+                  variant="underlined"
                   :items="pronounsOption"
               />
             </v-col>
@@ -1034,21 +1034,21 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-text-field
                   label="Instagram ID"
                   v-model="newArtist.instagram_id"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Instagram User Name"
                   v-model="newArtist.instagram_user"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-select
                   label="Threads"
                   v-model="newArtist.threads"
-                  variant="outlined"
+                  variant="underlined"
                   :items="threadsOption"
               />
             </v-col>
@@ -1056,35 +1056,35 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-text-field
                   label="TikTok ID"
                   v-model="newArtist.tiktok_id"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Bilibili ID"
                   v-model="newArtist.bilibili_id"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Weibo ID"
                   v-model="newArtist.weibo_id"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Weibo Supertalk ID"
                   v-model.trim="newArtist.weibo_supertalk_id"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="RedNote ID"
                   v-model.trim="newArtist.rednote_id"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
           </v-row>
@@ -1102,35 +1102,35 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
               <v-text-field
                   label="YouTube ID"
                   v-model="newArtist.youtube_id"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Spotify ID"
                   v-model="newArtist.spotify_id"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Apple ID"
                   v-model="newArtist.apple_id"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Melon ID"
                   v-model="newArtist.melon_id"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field
                   label="Genie ID"
                   v-model="newArtist.genie_id"
-                  variant="outlined"
+                  variant="underlined"
               />
             </v-col>
           </v-row>
@@ -1231,7 +1231,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.artist_id"
                         label="Artist ID"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1241,7 +1241,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                       <v-text-field
                           v-model="selectedArtist.tenant_name"
                           label="Company"
-                          variant="outlined"
+                          variant="underlined"
                           :readonly="!editSection.basic || Boolean(savingSection)"
                       />
                     </template>
@@ -1251,7 +1251,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                           v-model="selectedArtist.tenant_id"
                           :items="tenantOptions"
                           label="Company"
-                          variant="outlined"
+                          variant="underlined"
                           dense
                           item-title="tenant_name"
                           item-value="id"
@@ -1262,7 +1262,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.artist_en_name"
                         label="English Name"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1270,7 +1270,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.artist_kr_name"
                         label="Korean Name"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1280,7 +1280,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                       <v-text-field
                           :model-value="belongGroupNames"
                           label="Belong Groups"
-                          variant="outlined"
+                          variant="underlined"
                           readonly
                       />
                     </template>
@@ -1307,7 +1307,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                           label="Aliases"
                           multiple
                           chips
-                          variant="outlined"
+                          variant="underlined"
                           readonly
                       />
                     </template>
@@ -1318,7 +1318,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                           label="Aliases"
                           multiple
                           chips
-                          variant="outlined"
+                          variant="underlined"
                           closable-chips
                           hint="Press Enter to add"
                           persistent-hint
@@ -1331,7 +1331,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                         v-model="selectedArtist.debut"
                         :items="debutYears"
                         label="Debut Year"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1341,7 +1341,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                         :items="typeOptions"
                         label="Type"
                         multiple
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1350,7 +1350,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                         v-model="selectedArtist.nation"
                         :items="nationOptions"
                         label="Nation"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1361,7 +1361,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                             v-model="selectedArtist.pronouns"
                             :items="pronounsOption"
                             label="Pronouns"
-                            variant="outlined"
+                            variant="underlined"
                             v-bind="props"
                             :readonly="!editSection.basic || Boolean(savingSection)"
                         />
@@ -1379,7 +1379,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                             v-model="formattedBirth"
                             label="Birth"
                             :readonly="!editSection.basic || Boolean(savingSection)"
-                            variant="outlined"
+                            variant="underlined"
                             v-bind="editSection.basic ? props : {}"
                         />
                       </template>
@@ -1399,7 +1399,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.fandom"
                         label="Fandom"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.basic || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1409,7 +1409,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                       <v-text-field
                           v-model="selectedArtist.image"
                           label="Profile Image"
-                          variant="outlined"
+                          variant="underlined"
                           readonly
                       />
                     </template>
@@ -1419,7 +1419,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                         <v-text-field
                             v-model="selectedArtist.image"
                             label="Profile Image URL"
-                            variant="outlined"
+                            variant="underlined"
                             readonly
                             class="flex-1"
                         />
@@ -1485,7 +1485,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.instagram_id"
                         label="Instagram ID"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1493,7 +1493,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.instagram_user"
                         label="Instagram User Name"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1502,7 +1502,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                         v-model="selectedArtist.threads"
                         :items="threadsOption"
                         label="Threads"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1510,7 +1510,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.tiktok_id"
                         label="Tiktok ID"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1518,7 +1518,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.bilibili_id"
                         label="Bilibili ID"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1526,7 +1526,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.weibo_id"
                         label="Weibo ID"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1534,7 +1534,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model.trim="selectedArtist.weibo_supertalk_id"
                         label="Weibo Supertalk ID"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1542,7 +1542,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model.trim="selectedArtist.rednote_id"
                         label="RedNote ID"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.sns || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1583,7 +1583,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.youtube_id"
                         label="YouTube ID"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.music || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1591,7 +1591,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.spotify_id"
                         label="Spotify ID"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.music || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1599,7 +1599,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.apple_id"
                         label="Apple ID"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.music || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1607,7 +1607,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.melon_id"
                         label="Melon ID"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.music || Boolean(savingSection)"
                     />
                   </v-col>
@@ -1615,7 +1615,7 @@ watch(() => selectedArtist.value.tenant_id, (newId) => {
                     <v-text-field
                         v-model="selectedArtist.genie_id"
                         label="Genie ID"
-                        variant="outlined"
+                        variant="underlined"
                         :readonly="!editSection.music || Boolean(savingSection)"
                     />
                   </v-col>
