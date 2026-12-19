@@ -5,17 +5,75 @@ from flask import jsonify, request
 from datetime import datetime, timezone
 from firebase_admin import auth
 from mongoengine.queryset.visitor import Q
-from mongoengine.errors import NotUniqueError
+from mongoengine.errors import NotUniqueError, ValidationError
+from bson import ObjectId
 import uuid
 import traceback
 import re
 
 
 EMAIL_REGEX = r"^[\w\.-]+@[\w\.-]+\.\w+$"
+COUNTRY_CODE_REGEX = r"[A-Z]{2}"
 
 class AdminTenantController:
     def __init__(self, admin):
         self.admin = admin
+
+    @staticmethod
+    def parent_company_id(tenant):
+        """
+        get the parent company id without loading the parent document
+        :return: id string or None
+        """
+        parent_id = tenant.to_mongo().get("parent_company")
+        return str(parent_id) if parent_id else None
+
+    @classmethod
+    def parent_company_names(cls, tenants):
+        """
+        get the names of all parent companies with a single query
+        :return: dict of parent company id to name
+        """
+        parent_ids = {cls.parent_company_id(tenant) for tenant in tenants} - {None}
+        if not parent_ids:
+            return {}
+        parents = Tenant.objects(id__in=list(parent_ids)).only("id", "tenant_name")
+        return {str(parent.id): parent.tenant_name for parent in parents}
+
+    @classmethod
+    def parse_company_fields(cls, data):
+        """
+        validate located_country and parent_company from the request body
+        :return: dict with only the fields that were sent
+        :raises ValueError: when a value is invalid
+        """
+        fields = {}
+
+        if "located_country" in data:
+            country = cls.normalize(data["located_country"])
+            if country and not re.fullmatch(COUNTRY_CODE_REGEX, country):
+                raise ValueError("located_country must be a two-letter uppercase country code")
+            fields["located_country"] = country
+
+        if "parent_company" in data:
+            parent_id = cls.normalize(data["parent_company"])
+            parent = None
+            if parent_id:
+                if ObjectId.is_valid(parent_id):
+                    parent = Tenant.objects(id=parent_id).first()
+                if not parent:
+                    raise ValueError("Parent company not found")
+            fields["parent_company"] = parent
+
+        return fields
+
+    @staticmethod
+    def validation_message(error):
+        """
+        get readable text from a mongoengine ValidationError
+        """
+        details = error.to_dict()
+        return "; ".join(str(message) for message in details.values()) or str(error)
 
     @classmethod
     def getAllTenants(cls):
@@ -44,14 +102,17 @@ class AdminTenantController:
 
             tenants_query = Tenant.objects(**query)
 
-            if order == "desc":
-                tenants_query = tenants_query.order_by(f"-{sort_field}")
-            else:
-                tenants_query = tenants_query.order_by(sort_field)
+            # sort case-insensitively; tenant_id breaks ties so rows never repeat or go missing between pages
+            direction = "-" if order == "desc" else ""
+            sort_keys = [f"{direction}{sort_field}"]
+            if sort_field != "tenant_id":
+                sort_keys.append("tenant_id")
+            tenants_query = tenants_query.collation({"locale": "en", "strength": 2}).order_by(*sort_keys)
 
             # pagination
             total = tenants_query.count()
-            tenants = tenants_query.skip((page - 1) * limit).limit(limit)
+            tenants = list(tenants_query.skip((page - 1) * limit).limit(limit))
+            parent_names = cls.parent_company_names(tenants)
 
             result = []
             for c in tenants:
@@ -64,7 +125,10 @@ class AdminTenantController:
                     "website": c.website,
                     "email": c.email,
                     "status": c.status,
-                    "closed_at": c.closed_at
+                    "closed_at": c.closed_at,
+                    "located_country": c.located_country,
+                    "parent_company": cls.parent_company_id(c),
+                    "parent_company_name": parent_names.get(cls.parent_company_id(c))
                 })
 
             return jsonify({
@@ -100,7 +164,10 @@ class AdminTenantController:
                 "website": tenant.website,
                 "email": tenant.email,
                 "status": tenant.status,
-                "closed_at": tenant.closed_at
+                "closed_at": tenant.closed_at,
+                "located_country": tenant.located_country,
+                "parent_company": cls.parent_company_id(tenant),
+                "parent_company_name": cls.parent_company_names([tenant]).get(cls.parent_company_id(tenant))
             }
 
             return jsonify({
@@ -196,6 +263,11 @@ class AdminTenantController:
                 return jsonify({
                     "error": "Invalid email format"
                 }), 400
+
+            try:
+                company_fields = cls.parse_company_fields(data)
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 400
             # print("tenant_name:", repr(tenant_name))
             # print("website:", repr(website))
             # print("email:", repr(email))
@@ -226,9 +298,13 @@ class AdminTenantController:
                 tenant_name = tenant_name,
                 tenant_id = new_number,
                 website = website,
-                email = email
+                email = email,
+                **company_fields
             )
-            new_tenant.save()
+            try:
+                new_tenant.save()
+            except ValidationError as e:
+                return jsonify({"error": cls.validation_message(e)}), 400
 
             return jsonify({
                 "message": "Tenant created successfully",
@@ -239,7 +315,9 @@ class AdminTenantController:
                     "created_at": new_tenant.created_at,
                     "updated_at": new_tenant.updated_at,
                     "website": new_tenant.website,
-                    "email": new_tenant.email
+                    "email": new_tenant.email,
+                    "located_country": new_tenant.located_country,
+                    "parent_company": cls.parent_company_id(new_tenant)
                 }
             }), 201
 
@@ -252,7 +330,7 @@ class AdminTenantController:
     @classmethod
     def updateTenant(cls, tenant_id):
         """
-        modify tenant details: name, website, email
+        modify tenant details: name, website, email, status, located_country, parent_company
         :return:
         """
         try:
@@ -276,6 +354,10 @@ class AdminTenantController:
             # double check if email has been used
             if email and Tenant.objects(email=email, id__ne=tenant.id).first():
                 return jsonify({"error": "Email already used by another tenant"}), 409
+            try:
+                company_fields = cls.parse_company_fields(data)
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 400
             if status in ["active", "suspended", "closed"]:
                 tenant.status = status
                 if status == "closed":
@@ -287,8 +369,13 @@ class AdminTenantController:
             tenant.tenant_name = tenant_name
             tenant.website = website
             tenant.email = email
+            for field, value in company_fields.items():
+                setattr(tenant, field, value)
             tenant.updated_at = datetime.now()
-            tenant.save()
+            try:
+                tenant.save()
+            except ValidationError as e:
+                return jsonify({"error": cls.validation_message(e)}), 400
 
             return jsonify({
                 "message": "Tenant updated successfully",
@@ -300,7 +387,9 @@ class AdminTenantController:
                     "status": tenant.status,
                     "created_at": tenant.created_at,
                     "updated_at": tenant.updated_at,
-                    "closed_at": tenant.closed_at
+                    "closed_at": tenant.closed_at,
+                    "located_country": tenant.located_country,
+                    "parent_company": cls.parent_company_id(tenant)
                 }
             }), 200
 
