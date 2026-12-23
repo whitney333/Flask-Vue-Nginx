@@ -43,6 +43,7 @@ class UserService:
             # ===== artists =====
             "followed_artists": [
                 {
+                    "id": str(a.id),
                     "artist_id": str(a.id),
                     "english_name": a.english_name,
                     "korean_name": a.korean_name,
@@ -222,6 +223,7 @@ class UserService:
                    "artist_limit": artist_limit,
                    "followed_artists": [
                        {
+                           "id": str(a.id),
                            "artist_id": str(a.id),
                            "english_name": a.english_name,
                            "korean_name": a.korean_name,

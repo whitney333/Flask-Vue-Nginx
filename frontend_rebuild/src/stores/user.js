@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { getAuth } from "firebase/auth"
+import { normalizeFollowedArtists } from "@/libs/followedArtists.js"
 
 // store user token in pinia
 export const useUserStore = defineStore("user", {
@@ -54,13 +55,13 @@ export const useUserStore = defineStore("user", {
       })
 
         if (!res.ok) {
-           new Error("fetchMe failed")
+          throw new Error(`fetchMe failed: ${res.status}`)
         }
 
         const user = await res.json()
         // console.log("print user: ", user)
         this.setUser(user)
-        this.followedArtists = user.followed_artists || []
+        this.setFollowedArtists(user.followed_artists)
       } catch (err) {
         console.error("[userStore] fetchMe error:", err)
       }
@@ -73,7 +74,7 @@ export const useUserStore = defineStore("user", {
       this.photo = user.photo;
       this.tenant = user.tenant;
       if (Array.isArray(user.followedArtists)) {
-        this.followedArtists = user.followedArtists;
+        this.setFollowedArtists(user.followedArtists);
       }
       this.admin = user.admin;
       this.created_at = user.created_at;
@@ -100,7 +101,7 @@ export const useUserStore = defineStore("user", {
     },
     setFollowedArtists(artists) {
       // console.log("Setting followedArtists in store:", artists);
-      this.followedArtists = artists || [];
+      this.followedArtists = normalizeFollowedArtists(artists);
     },
     removeFollowedArtist(artistId) {
       this.followedArtists = this.followedArtists.filter(
@@ -108,5 +109,8 @@ export const useUserStore = defineStore("user", {
       );
     },
   },
-  persist: true
+  persist: {
+    // repair lists saved in the browser before every entry had an `id`
+    afterHydrate: ({ store }) => store.setFollowedArtists(store.followedArtists),
+  },
 });

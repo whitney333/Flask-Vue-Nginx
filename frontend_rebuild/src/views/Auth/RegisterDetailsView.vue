@@ -121,15 +121,13 @@
                 Authorization: `Bearer ${idToken}`
               }
             })
-            // fetch current user data from backend
-            // get data from /v1/auth/firebaseId
-            const user_profile = await axios.get(`/user/v1/auth/${currentUser.uid}`, {
+            // fetch followed artists from backend
+            const followedArtistsRes = await axios.get("/user/v1/followed_artists", {
               headers: {
                 Authorization: `Bearer ${idToken}`
               }
             })
-            // console.log("user profile: ", user_profile)
-            userStore.setFollowedArtists(user_profile.data.data["followed_artist"])
+            userStore.setFollowedArtists(followedArtistsRes.data.data)
 
             // console.log("store followedArtists after set:", userStore.followedArtists)
             // redirect to /dashboard
