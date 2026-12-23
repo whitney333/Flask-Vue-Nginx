@@ -15,6 +15,7 @@ const platforms = [
   { name: 'TikTok', label: 'sns.tiktok' },
   { name: 'Bilibili', label: 'sns.bilibili' },
   { name: 'Weibo', label: 'sns.weibo' },
+  { name: 'Rednote', label: 'sns.rednote' },
 ]
 </script>
 

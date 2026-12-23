@@ -13,6 +13,7 @@ from routes.youtube_route import *
 from routes.instagram_route import *
 from routes.tiktok_route import *
 from routes.weibo_route import *
+from routes.rednote_route import *
 from routes.user_route import *
 from routes.trending_artist_route import *
 from routes.artist_route import *
@@ -98,6 +99,7 @@ def create_app():
     app.register_blueprint(admin_bp, url_prefix="/api/admin")
     app.register_blueprint(stripe_bp, url_prefix="/api/stripe")
     app.register_blueprint(weibo_bp, url_prefix="/api/weibo")
+    app.register_blueprint(rednote_bp, url_prefix="/api/rednote")
     # public, unauthenticated (token-gated) read-only reports
     app.register_blueprint(share_bp, url_prefix="/api/share")
 

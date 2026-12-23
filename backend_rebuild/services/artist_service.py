@@ -72,6 +72,7 @@ class ArtistService:
             "apple_id": artist.apple_id,
             "bilibili_id": artist.bilibili_id,
             "weibo_id": artist.weibo_id,
+            "rednote_id": artist.rednote_id,
             "image": artist.image_url
         }]
 
@@ -158,6 +159,18 @@ class ArtistService:
             raise ValueError("Missing weibo_id")
 
         return artist.weibo_id
+
+    @staticmethod
+    def get_rednote_id(artist_id):
+        """
+        return rednote_id (for RednoteService)
+        """
+        artist = ArtistService.get_artist(artist_id)
+
+        if not artist.rednote_id:
+            raise ValueError("Missing rednote_id")
+
+        return artist.rednote_id
 
     @staticmethod
     def get_db_artist():

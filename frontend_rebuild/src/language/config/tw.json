@@ -51,6 +51,8 @@
     "instagram_total_comments": "Instagram近期貼文留言數",
     "instagram_average_engagement_rate": "Instagram平均互動率",
 
+    "rednote_total_followers": "小紅書粉絲數",
+    "rednote_total_following": "小紅書追蹤數",
     "weibo_total_followers": "微博粉絲數",
     "weibo_total_status": "微博總貼文數",
     "weibo_total_likes": "微博總按讚數",
@@ -345,6 +347,8 @@
     "bilibili_total_video_coins": "Bilibili相關影片投幣數",
     "bilibili_total_video_collects": "Bilibili相關影片收藏數",
     "bilibili_total_average_engagement_rate": "Bilibili相關影片平均互動率",
+    "rednote_total_followers": "小紅書總粉絲數",
+    "rednote_total_following": "小紅書追蹤的帳號數",
     "weibo_total_followers": "微博總粉絲數",
     "weibo_total_status": "藝人帳號在微博發布的總貼文數",
     "weibo_total_likes": "藝人帳號在微博獲得的總按讚數",

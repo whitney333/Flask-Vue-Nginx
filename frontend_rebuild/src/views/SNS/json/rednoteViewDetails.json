@@ -1,0 +1,22 @@
+{
+    "rednoteFollowerValue": {
+        "chart": "rednoteFollower",
+        "title": "metrics.rednote_total_followers",
+        "type": "Followers",
+        "tooltipText": "tooltips.rednote_total_followers",
+        "fetchURL": "/rednote/v1/follower",
+        "fetchFollowerType": "data",
+        "followerDataType": "follower",
+        "fetchDateType": "datetime"
+    },
+    "rednoteFollowingValue": {
+        "chart": "rednoteFollowing",
+        "title": "metrics.rednote_total_following",
+        "type": "Following",
+        "tooltipText": "tooltips.rednote_total_following",
+        "fetchURL": "/rednote/v1/following",
+        "fetchFollowerType": "data",
+        "followerDataType": "following",
+        "fetchDateType": "datetime"
+    }
+}

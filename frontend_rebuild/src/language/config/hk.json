@@ -51,6 +51,8 @@
     "instagram_total_comments": "Instagram近期帖文留言數",
     "instagram_average_engagement_rate": "Instagram平均互動率",
 
+    "rednote_total_followers": "小紅書粉絲數",
+    "rednote_total_following": "小紅書追蹤數",
     "weibo_total_followers": "微博粉絲數",
     "weibo_total_status": "微博總貼文數",
     "weibo_total_likes": "微博總讚好數",
@@ -335,6 +337,8 @@
     "youtube_total_video_mentions": "提及相關標籤的影片數",
     "youtube_most_used_hashtags": "YouTube最新影片中最常用標籤",
     "youtube_most_engaged_hashtags": "YouTube最新影片中互動最高標籤",
+    "rednote_total_followers": "小紅書總粉絲數",
+    "rednote_total_following": "小紅書追蹤的帳號數",
     "weibo_total_followers": "微博總粉絲數",
     "weibo_total_status": "藝人帳號喺微博發佈嘅總貼文數",
     "weibo_total_likes": "藝人帳號喺微博獲得嘅總讚好數",
