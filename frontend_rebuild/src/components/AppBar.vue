@@ -1,7 +1,7 @@
 <script setup>
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n'
-import { ref, computed } from 'vue';
+import { computed } from 'vue'
 import { useUserStore } from "@/stores/user"
 import { useArtistStore } from '@/stores/artist'
 import { useDisplay } from 'vuetify'
@@ -16,6 +16,11 @@ const props = defineProps({
     drawer: { type: Boolean, required: true }
 })
 defineEmits(["toggle-drawer"])
+
+const mobileNavigationLabel = computed(() => props.drawer
+  ? t('menu.close_navigation', 'Close navigation')
+  : t('menu.open_navigation', 'Open navigation')
+)
 
 const userStore = useUserStore()
 const artistStore = useArtistStore()
@@ -46,11 +51,18 @@ const selectedArtist = computed(() => {
 </script>
 
 <template>
-  <v-app-bar app :elevation="1" style="padding: 0px 20px;">
+  <v-app-bar app :elevation="0" class="mishkan-app-bar">
 
-    <v-app-bar-nav-icon class="d-md-none" @click="$emit('toggle-drawer')" />
+    <v-app-bar-nav-icon
+      v-if="!mdAndUp"
+      :icon="drawer ? 'mdi-close' : 'mdi-menu'"
+      :aria-label="mobileNavigationLabel"
+      :aria-expanded="drawer"
+      aria-controls="mishkan-navigation"
+      @click="$emit('toggle-drawer')"
+    />
 
-    <v-app-bar-title class="text-h6 text-md-h5">
+    <v-app-bar-title class="text-h6 font-weight-medium">
       {{ route.name }}
     </v-app-bar-title>
 
@@ -112,3 +124,10 @@ const selectedArtist = computed(() => {
     </template>
   </v-app-bar>
 </template>
+
+<style scoped>
+.mishkan-app-bar {
+  padding-inline: clamp(8px, 2vw, 24px);
+  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+</style>

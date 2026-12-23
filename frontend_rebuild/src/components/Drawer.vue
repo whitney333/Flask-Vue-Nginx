@@ -1,12 +1,13 @@
 <script setup>
 import {ref, watch, computed} from 'vue'
-import {useRouter} from 'vue-router'
+import {useRoute} from 'vue-router'
+import {useI18n} from 'vue-i18n'
 import {useDisplay} from 'vuetify'
 import LangSwitcher from "@/components/LangSwitcher.vue"
 import {useUserStore} from "@/stores/user.js"
 import {useArtistStore} from "@/stores/artist.js"
-
-const mishkanIcon = "https://mishkan-ltd.s3.ap-northeast-2.amazonaws.com/web-img/sidebar_logo.svg"
+import mishkanLogoOnDark from '@/assets/mishkan-logo-on-dark.png'
+import mishkanLogoFlame from '@/assets/mishkan-logo-flame.png'
 
 const props = defineProps({
   modelValue: Boolean
@@ -14,13 +15,64 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue'])
 
-const drawer = ref(props.modelValue)
 const opened = ref([])
 
-const router = useRouter()
+const route = useRoute()
+const { t } = useI18n({ useScope: 'global' })
 const userStore = useUserStore()
 const artistStore = useArtistStore()
-const display = useDisplay()
+const { smAndDown: isMobile, lgAndUp } = useDisplay()
+
+const sidebarPreferenceKey = 'mishkan.sidebar.rail'
+const desktopRailPreference = ref(null)
+
+try {
+  const savedPreference = localStorage.getItem(sidebarPreferenceKey)
+  if (savedPreference === 'true' || savedPreference === 'false') {
+    desktopRailPreference.value = savedPreference === 'true'
+  }
+} catch {
+  // The sidebar still works when browser storage is unavailable.
+}
+
+const isRail = computed(() => !isMobile.value && (desktopRailPreference.value ?? !lgAndUp.value))
+const drawer = computed({
+  get: () => !isMobile.value || props.modelValue,
+  set: (value) => {
+    if (isMobile.value) emit('update:modelValue', value)
+  },
+})
+
+const sidebarToggleLabel = computed(() => isRail.value
+  ? t('menu.expand_sidebar', 'Expand sidebar')
+  : t('menu.collapse_sidebar', 'Collapse sidebar')
+)
+
+function setDesktopRail(value) {
+  desktopRailPreference.value = value
+  try {
+    localStorage.setItem(sidebarPreferenceKey, String(value))
+  } catch {
+    // Keep the selection in memory if the preference cannot be saved.
+  }
+}
+
+function closeMobileDrawer() {
+  if (isMobile.value) drawer.value = false
+}
+
+watch(isMobile, (mobile) => {
+  if (!mobile && props.modelValue) emit('update:modelValue', false)
+})
+
+function openMenuGroup(key) {
+  setDesktopRail(false)
+  opened.value = [key]
+}
+
+function isInMenuGroup(item) {
+  return route.path === item.to || route.path.startsWith(`${item.to}/`)
+}
 
 const items = ref([
   {
@@ -34,36 +86,22 @@ const items = ref([
     key: 'sns',            // add only key
     title: 'menu.sns',
     icon: 'mdi-account-multiple',
-    to: '/sns',
-    hasSublinks: true,
-    sublinks: [
-      {key: 'instagram', title: 'sns.instagram', icon: 'mdi-instagram', to: '/sns/instagram'},
-      {key: 'tiktok', title: 'sns.tiktok', icon: 'mdi-music-box', to: '/sns/tiktok'},
-      {key: 'youtube', title: 'sns.youtube', icon: 'mdi-youtube', to: '/sns/youtube'},
-      {key: 'bilibili', title: 'sns.bilibili', icon: 'mdi-movie-filter', to: '/sns/bilibili'},
-      {key: 'weibo', title: 'sns.weibo', icon: 'mdi-sina-weibo', to: '/sns/weibo'},
-    ]
+    to: {name: 'Sns'},
+    hasSublinks: false,
   },
   {
     key: 'works',
     title: 'menu.works',
     icon: 'mdi-creation',
     to: '/works',
-    hasSublinks: true,
-    sublinks: [
-      {key: 'music', title: 'menu.music', icon: 'mdi-music-box', to: '/works/music'}
-    ]
+    hasSublinks: false,
   },
   {
     key: 'campaign',
     title: 'menu.campaign',
     icon: 'mdi-comment-processing',
-    to: '/campaign',
-    hasSublinks: true,
-    sublinks: [
-      {key: 'analytics', title: 'menu.analytics', icon: 'mdi-poll', to: '/campaign/analytics'},
-      {key: 'posts', title: 'menu.posts', icon: 'mdi-post', to: '/campaign/posts'}
-    ]
+    to: { name: 'Campaign' },
+    hasSublinks: false,
   },
   {
     key: 'trending-artists',
@@ -101,16 +139,6 @@ watch(
 )
 
 
-// sync v-model
-watch(() => props.modelValue, (val) => {
-  drawer.value = val
-})
-
-watch(drawer, (val) => {
-  emit('update:modelValue', val)
-})
-
-
 // ===== Artists =====
 const followedArtists = computed(() => userStore.followedArtists || [])
 
@@ -127,37 +155,66 @@ const selectArtist = (id) => {
   if (!id) return
   artistStore.setArtistId(id)
 
-  // close drawer on mobile
-  if (display.smAndDown.value) {
-    drawer.value = false
-  }
-}
-
-const handleToHomePage = () => {
-  router.push('/dashboard')
+  closeMobileDrawer()
 }
 </script>
 
- <template>
+<template>
   <v-navigation-drawer
+    id="mishkan-navigation"
     v-model="drawer"
     app
     class="app-drawer"
-    :rail="display.mdAndUp.value"
-    :temporary="display.smAndDown.value"
-    mobile-breakpoint="960"
-    expand-on-hover
+    :mobile="isMobile"
+    :permanent="!isMobile"
+    :temporary="isMobile"
+    :rail="isRail"
+    :rail-width="64"
+    :width="232"
+    disable-resize-watcher
     color="#212121"
   >
     <div class="d-flex flex-column h-100">
 
-      <v-list class="flex-shrink-0">
-        <v-list-item>
-          <div @click="handleToHomePage" class="svg-container">
-            <img :src="mishkanIcon" class="clipped-svg" />
-          </div>
-        </v-list-item>
-      </v-list>
+      <div class="drawer-header" :class="{ 'drawer-header--rail': isRail }">
+        <router-link
+          to="/dashboard"
+          class="drawer-brand"
+          :title="t('menu.dashboard')"
+          :aria-label="`Mishkan · ${t('menu.dashboard')}`"
+          @click="closeMobileDrawer"
+        >
+          <img
+            :src="isRail ? mishkanLogoFlame : mishkanLogoOnDark"
+            :width="isRail ? 32 : 144"
+            :height="isRail ? 32 : 48"
+            alt=""
+            class="drawer-logo"
+          />
+        </router-link>
+
+        <v-btn
+          v-if="isMobile"
+          icon="mdi-close"
+          size="44"
+          variant="text"
+          :aria-label="t('menu.close_navigation', 'Close navigation')"
+          @click="closeMobileDrawer"
+        />
+        <v-tooltip v-else :text="sidebarToggleLabel" location="end">
+          <template #activator="{ props: tooltipProps }">
+            <v-btn
+              v-bind="tooltipProps"
+              :icon="isRail ? 'mdi-chevron-right' : 'mdi-chevron-left'"
+              :aria-label="sidebarToggleLabel"
+              :aria-expanded="!isRail"
+              size="40"
+              variant="text"
+              @click="setDesktopRail(!isRail)"
+            />
+          </template>
+        </v-tooltip>
+      </div>
 
       <v-divider />
 
@@ -170,13 +227,36 @@ const handleToHomePage = () => {
         >
           <template v-for="item in items" :key="item.key">
 
-            <v-list-item
-                v-if="!item.hasSublinks"
-                :prepend-icon="item.icon"
-                :title="$t(item.title)"
-                :to="item.to"
-                link
-            />
+            <v-tooltip
+                v-if="!item.hasSublinks || isRail"
+                :disabled="!isRail"
+                :text="$t(item.title)"
+                location="end"
+            >
+              <template #activator="{ props: tooltipProps }">
+                <v-list-item
+                    v-if="!item.hasSublinks"
+                    v-bind="tooltipProps"
+                    :prepend-icon="item.icon"
+                    :title="$t(item.title)"
+                    :aria-label="$t(item.title)"
+                    :to="item.to"
+                    link
+                    @click="closeMobileDrawer"
+                />
+                <v-list-item
+                    v-else
+                    v-bind="tooltipProps"
+                    tag="button"
+                    type="button"
+                    :prepend-icon="item.icon"
+                    :title="$t(item.title)"
+                    :aria-label="$t(item.title)"
+                    :active="isInMenuGroup(item)"
+                    @click="openMenuGroup(item.key)"
+                />
+              </template>
+            </v-tooltip>
 
             <v-list-group
                 v-else
@@ -187,6 +267,7 @@ const handleToHomePage = () => {
                     v-bind="props"
                     :prepend-icon="item.icon"
                     :title="$t(item.title)"
+                    :active="isInMenuGroup(item)"
                 />
               </template>
 
@@ -197,6 +278,7 @@ const handleToHomePage = () => {
                   :title="$t(sub.title)"
                   :to="sub.to"
                   link
+                  @click="closeMobileDrawer"
               />
             </v-list-group>
 
@@ -204,7 +286,7 @@ const handleToHomePage = () => {
         </v-list>
       </div>
 
-      <div v-if="display.smAndDown.value" class="drawer-bottom flex-shrink-0">
+      <div v-if="isMobile" class="drawer-bottom flex-shrink-0">
         <v-divider class="my-2"/>
 
         <div class="px-4 pb-2 text-caption text-grey">
@@ -245,6 +327,7 @@ const handleToHomePage = () => {
 }
 
 .drawer-content {
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
@@ -253,17 +336,38 @@ const handleToHomePage = () => {
   padding-bottom: calc(env(safe-area-inset-bottom) + 16px) !important; /* 防止 iOS 底部白條遮擋 */
 }
 
-.svg-container {
-  width: 200px;
-  height: 50px;
-  overflow: hidden;
-  cursor: pointer;
+.drawer-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  min-height: 64px;
+  padding-inline: 12px;
 }
 
-.clipped-svg {
-  width: 150px;
-  height: 50px;
-  object-fit: cover;
-  transform: scale(0.7) translate(-31px, 0px);
+.drawer-header--rail {
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0 6px;
+}
+
+.drawer-brand {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-height: 44px;
+  min-width: 0;
+}
+
+.drawer-header--rail .drawer-brand {
+  flex: none;
+  justify-content: center;
+  width: 44px;
+}
+
+.drawer-logo {
+  display: block;
+  max-width: 100%;
+  object-fit: contain;
 }
 </style>

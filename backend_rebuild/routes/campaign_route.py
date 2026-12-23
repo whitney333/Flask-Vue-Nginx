@@ -11,6 +11,11 @@ campaign_api = Api(campaign_bp)
 def create_campaign():
     return CampaignController.create_campaign()
 
+@campaign_bp.route("/v1/offline-proposals", methods=["POST"])
+@auth_required
+def create_offline_proposal():
+    return CampaignController.create_offline_proposal()
+
 @campaign_bp.route("/v1/read", methods=["GET"])
 @auth_required
 def get_all_campaign_by_user_id():
