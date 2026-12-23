@@ -6,6 +6,22 @@ from bson import ObjectId
 class ArtistService:
 
     @staticmethod
+    def normalize_optional_sns_ids(data):
+        """Validate only supplied IDs so a partial update can leave either ID intact."""
+        if not isinstance(data, dict):
+            raise ValueError("Request body must be a JSON object.")
+
+        sns_ids = {}
+        for field in ("weibo_supertalk_id", "rednote_id"):
+            if field not in data:
+                continue
+            value = data[field]
+            if value is not None and not isinstance(value, str):
+                raise ValueError(f"{field} must be a string or null.")
+            sns_ids[field] = (value or "").strip() or None
+        return sns_ids
+
+    @staticmethod
     def get_artist(artist_id):
         """
         get artist document

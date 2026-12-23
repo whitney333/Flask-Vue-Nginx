@@ -16,9 +16,19 @@ const broadcastDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 const streamingOptions = ["Netflix", "Amazon Prime", "Hulu", "Disney+", "Apple TV+", "Other"]
 const premiereOptions = ["Local", "OTT"]
 
+const statusFilterOptions = [
+  { title: "On Air", value: "on_air" },
+  { title: "Completed", value: "completed" },
+  { title: "Upcoming", value: "upcoming" },
+  { title: "Unknown", value: "unknown" },
+]
+const dramaName = (drama) => drama.name || drama.name_in_korean || "Untitled drama";
+const dramaInitial = (drama) => (Array.from(dramaName(drama).trim())[0] || "—").toUpperCase();
+
 const thumbnailFile = ref(null);
 const dramas = ref([]);
-const loading = ref(false);
+const loading = ref(true);
+const listError = ref(false);
 const showDialog = ref(false);
 const datePickerMenu = ref(false);
 const artistOptions = ref([]);
@@ -28,12 +38,26 @@ const artistsLoading = ref(false);
 const page = ref(1); // current page
 const limit = ref(10); // per page limit
 const total = ref(0); // total count
-const totalPages = computed(() => Math.ceil(total.value / limit.value));
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / limit.value)));
+const firstResult = computed(() => (page.value - 1) * limit.value + 1);
+const lastResult = computed(() => Math.min(page.value * limit.value, total.value));
+const paginationOptions = [10, 20, 50];
+const changePageSize = (size) => {
+  page.value = 1;
+  limit.value = size;
+};
 
 // edit drama info
 const showEditDialog = ref(false);
 const selectedDrama = ref({});
 const detailLoading = ref(false);
+const detailError = ref(false);
+const activeSection = ref("basic");
+const detailSections = [
+  { key: "basic", title: "Basic info" },
+  { key: "broadcast", title: "Broadcast" },
+  { key: "cast", title: "Production" },
+];
 const editSection = ref({
   basic: false,
   broadcast: false,
@@ -59,6 +83,7 @@ const selectedDramaName = ref("");
 
 // add new drama
 const showAddDialog = ref(false);
+const addingDrama = ref(false);
 const onAirMenu = ref(false);
 const onAirPicker = ref(null);
 const onAirText = ref(""); 
@@ -139,6 +164,7 @@ const setFinaleDate = (value) => {
 // fetch all dramas
 const fetchDramas = async () => {
   loading.value = true;
+  listError.value = false;
   try {
     const res = await axios.get(
         `/admin/v1/dramas`, {
@@ -159,6 +185,7 @@ const fetchDramas = async () => {
     }));
     total.value = res.data.total;
   } catch (err) {
+    listError.value = true;
     console.error("Error fetching dramas:", err);
   } finally {
     loading.value = false;
@@ -192,11 +219,13 @@ const getArtistLabel = (artist) => {
 const typeClass = (t) => {
   switch (t.toLowerCase()) {
     case "drama":
-      return "bg-purple-100 text-purple-800"
+      return "drama-type-drama"
     case "movie":
-      return "bg-blue-100 text-blue-800"
+      return "drama-type-movie"
+    case "variety show":
+      return "drama-type-variety"
     default:
-      return "bg-gray-100 text-gray-700"
+      return ""
   }
 }
 
@@ -245,12 +274,13 @@ const dramaStatus = (onair_date, finale) => {
 }
 
 const addDrama = async () => {
-  loading.value = true;
+  if (addingDrama.value) return;
+  addingDrama.value = true;
   const auth = getAuth()
   const user = auth.currentUser
   if (!user) {
     showMessage("Please login first.", "error")
-    loading.value = false
+    addingDrama.value = false
     return
   }
   try {
@@ -302,13 +332,19 @@ const addDrama = async () => {
       showMessage("Server error.", "error")
     }
   } finally {
-    loading.value = false
+    addingDrama.value = false
   }
+}
+
+const openDramaDetail = (id) => {
+  activeSection.value = "basic";
+  viewDramaDetail(id);
 }
 
 const viewDramaDetail = async (id) => {
   showDialog.value = true;
   detailLoading.value = true;
+  detailError.value = false;
   selectedDrama.value = {};
   editSection.value = {
     basic: false,
@@ -337,6 +373,7 @@ const viewDramaDetail = async (id) => {
     onAirPicker.value = data.onair_date ? new Date(data.onair_date) : null
     finalePicker.value = data.finale ? new Date(data.finale) : null
   } catch (err) {
+    detailError.value = true;
     console.error("Fetch drama details failed:", err);
   } finally {
     detailLoading.value = false;
@@ -473,8 +510,16 @@ const filters = ref({
   artist_id: ""
 });
 
+const showAdvancedFilters = ref(false);
+const hasFilters = ref(false); // filters used by the current list
+const advancedFilterCount = computed(() =>
+  ["type", "status", "broadcast_year", "artist_id"].filter((key) => filters.value[key]).length
+);
+const canReset = computed(() => hasFilters.value || Object.values(filters.value).some(Boolean));
+
 const onFilterChange = () => {
   page.value = 1;
+  hasFilters.value = Object.values(filters.value).some((value) => String(value ?? "").trim());
   fetchDramas()
 };
 
@@ -485,11 +530,8 @@ const resetFilters = () => {
   filters.value.broadcast_year = "";
   filters.value.artist_id = "";
   page.value = 1
+  hasFilters.value = false
   fetchDramas()
-}
-
-const onPageChange = (newPage) => {
-  page.value = newPage;
 }
 
 onMounted(() => {
@@ -506,31 +548,268 @@ watch([page, limit], () => {
 </script>
 
 <template>
-  <div class="p-6 bg-gray-50 min-h-screen">
-    <!-- Header -->
-    <div class="flex justify-between items-center mb-6">
-      <h2 class="text-2xl font-semibold text-gray-800">All Dramas</h2>
-      <button
-          @click="showAddDialog = true"
-          class="flex items-center gap-2 bg-indigo-600 text-white px-4 py-2 rounded-lg hover:bg-indigo-700 transition"
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
-        </svg>
-        Add Drama
-      </button>
+  <section class="drama-page" aria-labelledby="dramas-title">
+    <div class="drama-shell">
+      <header class="drama-heading">
+        <div class="drama-heading-title">
+          <div class="drama-heading-icon" aria-hidden="true"><v-icon icon="mdi-television-classic" /></div>
+          <div>
+            <h1 id="dramas-title">Dramas</h1>
+            <p v-if="!loading && !listError">{{ total.toLocaleString() }} {{ hasFilters ? "matching" : "registered" }} {{ total === 1 ? "title" : "titles" }}</p>
+          </div>
+        </div>
+        <v-btn color="indigo-darken-2" variant="flat" prepend-icon="mdi-plus" class="text-none drama-add-button" @click="showAddDialog = true">
+          Add drama
+        </v-btn>
+      </header>
+
+      <div class="drama-directory">
+        <!-- Outlines use ring-* because Vuetify's .border utility is !important and overrides Tailwind border colors -->
+        <form class="grid gap-4 p-4 shadow-[inset_0_-1px_0_#e5e7eb] lg:p-5" aria-label="Filter dramas" @submit.prevent="onFilterChange">
+          <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto]">
+            <div class="flex min-w-0 flex-col">
+              <label for="drama-filter-name" class="mb-1 text-sm font-medium text-gray-700">Drama name</label>
+              <div class="relative">
+                <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500" aria-hidden="true">
+                  <i class="mdi mdi-magnify text-lg"></i>
+                </span>
+                <input
+                  id="drama-filter-name"
+                  v-model="filters.name"
+                  type="text"
+                  placeholder="Search drama..."
+                  class="h-11 w-full rounded-lg pl-10 pr-10 text-sm text-gray-700 ring-1 ring-inset ring-gray-300 transition placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <button
+                  v-if="filters.name"
+                  type="button"
+                  aria-label="Clear drama name"
+                  class="absolute inset-y-0 right-2 px-1 text-gray-500 hover:text-gray-700"
+                  @click="filters.name = ''"
+                >
+                  <i class="mdi mdi-close-circle" aria-hidden="true"></i>
+                </button>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                class="inline-flex h-11 flex-auto items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium text-gray-700 ring-1 ring-inset ring-gray-300 transition hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:flex-none"
+                :aria-expanded="showAdvancedFilters"
+                aria-controls="drama-advanced-filters"
+                @click="showAdvancedFilters = !showAdvancedFilters"
+              >
+                <i class="mdi mdi-tune-variant text-lg" aria-hidden="true"></i>
+                Filters{{ advancedFilterCount ? ` (${advancedFilterCount})` : "" }}
+              </button>
+              <button
+                type="submit"
+                class="h-11 flex-auto rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white transition hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 sm:flex-none"
+              >
+                Apply
+              </button>
+              <button
+                v-if="canReset"
+                type="button"
+                class="h-11 flex-auto rounded-lg px-4 text-sm font-medium text-gray-600 transition hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:flex-none"
+                @click="resetFilters"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+          <div
+            v-show="showAdvancedFilters"
+            id="drama-advanced-filters"
+            class="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.6fr)]"
+          >
+            <div class="flex min-w-0 flex-col">
+              <label for="drama-filter-type" class="mb-1 text-sm font-medium text-gray-700">Type</label>
+              <div class="relative">
+                <select
+                  id="drama-filter-type"
+                  v-model="filters.type"
+                  class="h-11 w-full appearance-none rounded-lg pl-3 pr-9 text-sm ring-1 ring-inset ring-gray-300 transition focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  :class="filters.type ? 'text-gray-700' : 'text-gray-500'"
+                >
+                  <option value="">All types</option>
+                  <option v-for="opt in typeOptions" :key="opt" :value="opt" class="text-gray-700">{{ opt }}</option>
+                </select>
+                <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-gray-500" aria-hidden="true">
+                  <i class="mdi mdi-menu-down text-xl"></i>
+                </span>
+              </div>
+            </div>
+            <div class="flex min-w-0 flex-col">
+              <label for="drama-filter-status" class="mb-1 text-sm font-medium text-gray-700">Status</label>
+              <div class="relative">
+                <select
+                  id="drama-filter-status"
+                  v-model="filters.status"
+                  class="h-11 w-full appearance-none rounded-lg pl-3 pr-9 text-sm ring-1 ring-inset ring-gray-300 transition focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  :class="filters.status ? 'text-gray-700' : 'text-gray-500'"
+                >
+                  <option value="">All statuses</option>
+                  <option v-for="opt in statusFilterOptions" :key="opt.value" :value="opt.value" class="text-gray-700">{{ opt.title }}</option>
+                </select>
+                <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-gray-500" aria-hidden="true">
+                  <i class="mdi mdi-menu-down text-xl"></i>
+                </span>
+              </div>
+            </div>
+            <div class="flex min-w-0 flex-col">
+              <label for="drama-filter-year" class="mb-1 text-sm font-medium text-gray-700">Year</label>
+              <div class="relative">
+                <select
+                  id="drama-filter-year"
+                  v-model="filters.broadcast_year"
+                  class="h-11 w-full appearance-none rounded-lg pl-3 pr-9 text-sm ring-1 ring-inset ring-gray-300 transition focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  :class="filters.broadcast_year ? 'text-gray-700' : 'text-gray-500'"
+                >
+                  <option value="">All years</option>
+                  <option v-for="year in broadcastYears" :key="year" :value="year" class="text-gray-700">{{ year }}</option>
+                </select>
+                <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-gray-500" aria-hidden="true">
+                  <i class="mdi mdi-menu-down text-xl"></i>
+                </span>
+              </div>
+            </div>
+            <!-- The artist list is large, so it keeps Vuetify's virtualized autocomplete -->
+            <div class="flex min-w-0 flex-col">
+              <label for="drama-filter-artist" class="mb-1 text-sm font-medium text-gray-700">Artist</label>
+              <v-autocomplete
+                  id="drama-filter-artist"
+                  v-model="filters.artist_id"
+                  :items="artistOptions"
+                  :loading="artistsLoading"
+                  @update:focused="(isFocused) => isFocused && fetchArtistOptions()"
+                  :item-title="getArtistLabel"
+                  item-value="id"
+                  density="compact"
+                  variant="outlined"
+                  rounded="lg"
+                  class="drama-artist-filter"
+                  :menu-props="{ maxWidth: 360, contentClass: 'artist-filter-menu' }"
+                  hide-details
+                  clearable
+                  placeholder="All artists"
+              >
+                <template #item="{ props, item }">
+                  <v-list-item v-bind="props" :title="undefined" :subtitle="undefined">
+                    <template #prepend>
+                      <v-avatar size="32">
+                        <v-img :src="item.raw.image" alt="" />
+                      </v-avatar>
+                    </template>
+                    <v-list-item-title class="artist-filter-menu__title">{{ getArtistLabel(item.raw) }}</v-list-item-title>
+                    <v-list-item-subtitle>Birth: {{ formatBirthDate(item.raw.birth) }}</v-list-item-subtitle>
+                  </v-list-item>
+                </template>
+                <template #selection="{ item }">
+                  <span class="block truncate text-sm">
+                    {{ getArtistLabel(item.raw) }}
+                  </span>
+                </template>
+              </v-autocomplete>
+            </div>
+          </div>
+        </form>
+
+        <div v-if="loading" class="drama-list-state" role="status" aria-label="Loading dramas">
+          <v-skeleton-loader type="list-item-avatar-two-line@4" aria-hidden="true" />
+        </div>
+        <div v-else-if="listError" class="drama-list-state">
+          <v-alert type="error" variant="tonal">Could not load the drama list.</v-alert>
+          <v-btn color="indigo-darken-2" variant="tonal" class="text-none" @click="fetchDramas">Retry</v-btn>
+        </div>
+        <div v-else-if="!dramas.length" class="drama-list-state drama-empty-state" role="status">
+          <v-icon icon="mdi-movie-search-outline" size="28" aria-hidden="true" />
+          <p>{{ hasFilters ? "No dramas match these filters." : "No dramas yet." }}</p>
+          <v-btn v-if="hasFilters" color="indigo-darken-2" variant="tonal" class="text-none" @click="resetFilters">Clear filters</v-btn>
+          <v-btn v-else color="indigo-darken-2" variant="tonal" class="text-none" @click="showAddDialog = true">Add drama</v-btn>
+        </div>
+        <table v-else class="drama-table" role="table" aria-label="Drama list">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">Drama</th>
+              <th scope="col" role="columnheader">Type</th>
+              <th scope="col" role="columnheader">Year</th>
+              <th scope="col" role="columnheader">Status</th>
+              <th scope="col" role="columnheader" class="drama-actions-heading">Actions</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr v-for="d in dramas" :key="d.id ?? d.drama_id" role="row">
+              <th scope="row" role="rowheader" class="drama-identity-cell">
+                <div class="drama-identity">
+                  <div class="drama-poster">
+                    <v-img v-if="d.thumbnail" :src="d.thumbnail" alt="" cover>
+                      <template #error>{{ dramaInitial(d) }}</template>
+                    </v-img>
+                    <span v-else>{{ dramaInitial(d) }}</span>
+                  </div>
+                  <div class="drama-name">
+                    <strong>{{ dramaName(d) }}</strong>
+                    <small v-if="d.name && d.name_in_korean" lang="ko" class="drama-korean-name">{{ d.name_in_korean }}</small>
+                    <small v-if="d.drama_id" class="drama-number">#{{ d.drama_id }}</small>
+                  </div>
+                </div>
+              </th>
+              <td role="cell">
+                <span class="drama-mobile-label" aria-hidden="true">Type</span>
+                <span v-if="d.type" class="drama-type-chip" :class="typeClass(d.type)">{{ d.type }}</span>
+                <span v-else>—</span>
+              </td>
+              <td role="cell">
+                <span class="drama-mobile-label" aria-hidden="true">Year</span>
+                <span class="drama-number">{{ d.broadcast_year || "—" }}</span>
+              </td>
+              <td role="cell">
+                <span class="drama-mobile-label" aria-hidden="true">Status</span>
+                <v-chip size="small" variant="tonal" :color="d.computedStatus.color">
+                  {{ d.computedStatus.label }}
+                </v-chip>
+              </td>
+              <td role="cell" class="drama-actions-cell">
+                <div class="drama-row-actions">
+                  <v-btn size="small" color="indigo-darken-2" variant="text" class="text-none" :aria-label="`View ${dramaName(d)}`" @click="openDramaDetail(d.id)">View details</v-btn>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <footer v-if="!loading && !listError && (dramas.length || page > 1)" class="drama-pagination">
+          <label class="drama-page-size">
+            <span>Rows per page</span>
+            <select :value="limit" @change="changePageSize(Number($event.target.value))">
+              <option v-for="size in paginationOptions" :key="size" :value="size">{{ size }}</option>
+            </select>
+          </label>
+          <span v-if="dramas.length" class="drama-page-range">{{ firstResult }}–{{ lastResult }} of {{ total }}</span>
+          <nav class="drama-pager" aria-label="Drama pages">
+            <v-btn icon="mdi-page-first" variant="text" size="small" aria-label="First page" :disabled="page <= 1" @click="page = 1" />
+            <v-btn icon="mdi-chevron-left" variant="text" size="small" aria-label="Previous page" :disabled="page <= 1" @click="page--" />
+            <span class="drama-page-number" :aria-label="`Page ${page} of ${totalPages}`">{{ page }} / {{ totalPages }}</span>
+            <v-btn icon="mdi-chevron-right" variant="text" size="small" aria-label="Next page" :disabled="page >= totalPages" @click="page++" />
+            <v-btn icon="mdi-page-last" variant="text" size="small" aria-label="Last page" :disabled="page >= totalPages" @click="page = totalPages" />
+          </nav>
+        </footer>
+      </div>
     </div>
 
     <!-- Add New Drama Dialog -->
-    <v-dialog v-model="showAddDialog" max-width="800px">
-      <v-card>
-        <v-card-title class="text-h6">
-          Add New Drama
-        </v-card-title>
-        <v-card-text>
+    <v-dialog v-model="showAddDialog" max-width="800" scrollable :persistent="addingDrama" aria-labelledby="add-drama-title">
+      <v-card class="drama-dialog">
+        <header class="drama-dialog-header">
+          <h2 id="add-drama-title">Add drama</h2>
+          <v-btn icon="mdi-close" variant="text" aria-label="Close add drama dialog" :disabled="addingDrama" @click="showAddDialog = false" />
+        </header>
+
+        <v-card-text class="drama-dialog-body">
           <!-- drama basic info  -->
-          <div class="flex items-center gap-3">
-            <h3 class="text-lg font-semibold">Basic Info</h3>
+          <div class="drama-form-heading">
+            <h3>Basic Info</h3>
           </div>
           <v-row dense>
             <v-col cols="12" md="6">
@@ -637,11 +916,11 @@ watch([page, limit], () => {
             </v-col>
           </v-row>
 
-          <v-divider class="my-4"></v-divider>
+          <v-divider class="drama-form-divider" />
 
           <!-- broadcast info -->
-          <div class="flex items-center gap-3">
-            <h3 class="text-lg font-semibold">Broadcast Info</h3>
+          <div class="drama-form-heading">
+            <h3>Broadcast Info</h3>
           </div>
 
           <v-row dense>
@@ -681,7 +960,7 @@ watch([page, limit], () => {
                     <input
                         type="time"
                         v-model="newDrama.broadcast_time"
-                        class="p-2 border rounded"
+                        class="drama-time-input"
                         @change="broadcastTimeMenu = false"
                     />
                   </v-list-item>
@@ -746,11 +1025,11 @@ watch([page, limit], () => {
             </v-col>
           </v-row>
 
-          <v-divider class="my-4"></v-divider>
+          <v-divider class="drama-form-divider" />
 
           <!-- production info -->
-          <div class="flex items-center gap-3">
-            <h3 class="text-lg font-semibold">Production Info</h3>
+          <div class="drama-form-heading">
+            <h3>Production Info</h3>
           </div>
 
           <v-row dense>
@@ -788,20 +1067,11 @@ watch([page, limit], () => {
                   persistent-hint/>
             </v-col>
           </v-row>
-
         </v-card-text>
-        <v-card-actions class="justify-end">
-          <v-btn
-              variant="text"
-              @click="showAddDialog = false">
-            Cancel
-          </v-btn>
-          <v-btn
-              color="indigo"
-              class="text-white"
-              @click="addDrama">
-            Save
-          </v-btn>
+
+        <v-card-actions class="drama-dialog-actions">
+          <v-btn variant="text" class="text-none" :disabled="addingDrama" @click="showAddDialog = false">Cancel</v-btn>
+          <v-btn color="indigo-darken-2" variant="flat" class="text-none" :loading="addingDrama" :disabled="addingDrama" @click="addDrama">Add drama</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -811,414 +1081,758 @@ watch([page, limit], () => {
       {{ snackbar.message }}
     </v-snackbar>
 
-    <!-- Filters -->
-    <div class="flex flex-wrap gap-4 mb-4 items-end">
-      <div class="w-64 flex flex-col">
-        <label class="text-sm font-medium text-gray-700 mb-1">Drama Name</label>
-        <div class="relative">
-          <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-gray-500">
-            <i class="mdi mdi-magnify"></i>
-          </span>
-          <input v-model="filters.name" type="text" class="w-full border border-gray-300 rounded-md pl-10 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Search drama..." @keyup.enter="onFilterChange" />
-        </div>
-      </div>
-      <div class="w-32 flex flex-col">
-        <label class="text-sm font-medium text-gray-700 mb-1">Type</label>
-        <select v-model="filters.type" class="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          <option value="">All</option>
-          <option v-for="opt in typeOptions" :key="opt" :value="opt">{{ opt }}</option>
-        </select>
-      </div>
-      <div class="w-36 flex flex-col">
-        <label class="text-sm font-medium text-gray-700 mb-1">Status</label>
-        <select v-model="filters.status" class="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          <option value="">All</option>
-          <option value="on_air">On Air</option>
-          <option value="completed">Completed</option>
-          <option value="upcoming">Upcoming</option>
-          <option value="unknown">Unknown</option>
-        </select>
-      </div>
-      <div class="w-32 flex flex-col">
-        <label class="text-sm font-medium text-gray-700 mb-1">Year</label>
-        <select v-model="filters.broadcast_year" class="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          <option value="">All</option>
-          <option v-for="year in broadcastYears" :key="year" :value="year">{{ year }}</option>
-        </select>
-      </div>
-      <div class="w-72 flex flex-col">
-        <label class="text-sm font-medium text-gray-700 mb-1">Artist</label>
-        <v-autocomplete
-            v-model="filters.artist_id"
-            :items="artistOptions"
-            :loading="artistsLoading"
-            @update:focused="(isFocused) => isFocused && fetchArtistOptions()"
-            :item-title="getArtistLabel"
-            item-value="id"
-            density="compact"
-            variant="outlined"
-            :menu-props="{ width: 288, minWidth: 288, maxWidth: 288, contentClass: 'artist-filter-menu' }"
-            hide-details
-            clearable
-            placeholder="All"
-        >
-          <template #item="{ props, item }">
-            <v-list-item v-bind="props" :title="undefined" :subtitle="undefined">
-              <template #prepend>
-                <v-avatar size="32">
-                  <v-img :src="item.raw.image" alt="" />
-                </v-avatar>
-              </template>
-              <v-list-item-title class="artist-filter-menu__title">{{ getArtistLabel(item.raw) }}</v-list-item-title>
-              <v-list-item-subtitle>Birth: {{ formatBirthDate(item.raw.birth) }}</v-list-item-subtitle>
-            </v-list-item>
-          </template>
-          <template #selection="{ item }">
-            <span class="block truncate">
-              {{ getArtistLabel(item.raw) }}
-            </span>
-          </template>
-        </v-autocomplete>
-      </div>
-      <button class="h-[42px] px-4 text-sm border rounded-md hover:bg-gray-100 transition" @click="resetFilters">Reset</button>
-      <button class="h-[42px] px-4 text-sm rounded-md bg-gray-800 text-white hover:bg-gray-900 transition" @click="onFilterChange">Submit</button>
-    </div>
-
-    <!-- Table -->
-    <div class="overflow-x-auto bg-white rounded-lg shadow">
-      <table class="min-w-full text-sm text-gray-700">
-        <thead class="bg-gray-100 text-left text-gray-600 uppercase text-xs">
-          <tr>
-            <th class="px-4 py-2">ID</th>
-            <th class="px-4 py-2">Thumbnail</th>
-            <th class="px-4 py-2">Name (EN)</th>
-            <th class="px-4 py-2">Name (KR)</th>
-            <th class="px-4 py-2">Year</th>
-            <th class="px-4 py-2">Type</th>
-            <th class="px-4 py-2">Status</th>
-            <th class="px-4 py-2">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="d in dramas" :key="d.drama_id" class="border-t hover:bg-gray-50 transition">
-            <td class="px-4 py-2 font-mono">{{ d.drama_id }}</td>
-            <td class="px-4 py-2">
-              <img
-                  v-if="d.thumbnail"
-                  :src="d.thumbnail"
-                  class="w-12 aspect-[2/3] object-cover rounded" />
-              <span v-else>-</span>
-            </td>
-            <td class="px-4 py-2">{{ d.name }}</td>
-            <td class="px-4 py-2">{{ d.name_in_korean }}</td>
-            <td class="px-4 py-2">{{ d.broadcast_year }}</td>
-            <td class="px-4 py-2">
-              <span class="px-2 py-1 rounded text-xs font-medium" :class="typeClass(d.type || '')">{{ d.type }}</span>
-            </td>
-            <td class="px-4 py-2">
-              <v-chip size="x-small" :color="d.computedStatus.color" variant="flat">
-                {{ d.computedStatus.label }}
-              </v-chip>
-            </td>
-            <td class="px-4 py-2">
-              <button @click="viewDramaDetail(d.id)" class="px-2 py-1 rounded text-xs font-medium border border-green-600 text-green-600 hover:bg-green-50">Update</button>
-            </td>
-          </tr>
-          <tr v-if="!loading && dramas.length === 0">
-            <td colspan="8" class="text-center text-gray-500 py-6">No dramas found</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
     <!-- Drama Details Dialog -->
-    <v-dialog v-model="showDialog" max-width="800px">
-      <v-card>
-        <v-card-title class="text-h6">
-          Drama Details
-        </v-card-title>
-        <v-card-text>
-          <v-skeleton-loader v-if="detailLoading" type="card"/>
-          <div v-else class="mt-4">
+    <v-dialog v-model="showDialog" max-width="840" scrollable aria-labelledby="drama-detail-title">
+      <v-card class="drama-dialog">
+        <header class="drama-dialog-header">
+          <div class="drama-detail-title">
+            <div v-if="selectedDrama.id" class="drama-poster drama-poster-lg">
+              <v-img v-if="selectedDrama.thumbnail" :src="selectedDrama.thumbnail" alt="" cover>
+                <template #error>{{ dramaInitial(selectedDrama) }}</template>
+              </v-img>
+              <span v-else>{{ dramaInitial(selectedDrama) }}</span>
+            </div>
+            <div>
+              <h2 id="drama-detail-title">{{ selectedDrama.id ? dramaName(selectedDrama) : "Drama details" }}</h2>
+              <p v-if="selectedDrama.id">{{ [selectedDrama.name && selectedDrama.name_in_korean !== selectedDrama.name ? selectedDrama.name_in_korean : null, selectedDrama.drama_id ? `#${selectedDrama.drama_id}` : null].filter(Boolean).join(" · ") }}</p>
+            </div>
+          </div>
+          <v-btn icon="mdi-close" variant="text" aria-label="Close drama details" @click="showDialog = false" />
+        </header>
+
+        <v-tabs v-if="!detailLoading && !detailError" v-model="activeSection" color="indigo-darken-2" class="drama-detail-tabs" show-arrows>
+          <v-tab v-for="section in detailSections" :id="`drama-tab-${section.key}`" :key="section.key" :value="section.key" :aria-controls="`drama-panel-${section.key}`" class="text-none">
+            {{ section.title }}
+            <span v-if="editSection[section.key]" class="edit-dot" aria-label="Editing" />
+          </v-tab>
+        </v-tabs>
+
+        <v-card-text class="drama-dialog-body">
+          <v-skeleton-loader v-if="detailLoading" type="heading, paragraph, paragraph" role="status" aria-label="Loading drama details" />
+          <v-alert v-else-if="detailError" type="error" variant="tonal">Could not load the drama details.</v-alert>
+
+          <div v-else>
             <!-- Part 1: Basic Info -->
-            <div class="flex justify-between items-center mb-2">
-              <h3 class="text-lg font-semibold">Basic Info</h3>
-              <div class="flex gap-2">
-                <v-btn icon variant="text" @click="startEdit('basic')" v-if="!editSection.basic">
-                  <v-icon>mdi-pencil</v-icon>
-                </v-btn>
-                <div v-if="editSection.basic" class="flex gap-2">
-                  <v-btn size="small" color="success" @click="saveSection('basic')">Save</v-btn>
-                  <v-btn size="small" color="error" @click="cancelSection('basic')">Cancel</v-btn>
+            <section v-show="activeSection === 'basic'" id="drama-panel-basic" role="tabpanel" aria-labelledby="drama-tab-basic">
+              <div class="drama-section-heading">
+                <div class="drama-section-title">
+                  <h3>Basic info</h3>
+                  <StatusChip :edit="editSection.basic"/>
+                </div>
+                <div class="flex gap-2">
+                  <v-btn v-if="!editSection.basic" prepend-icon="mdi-pencil-outline" variant="tonal" color="indigo-darken-2" class="text-none" @click="startEdit('basic')">Edit</v-btn>
+                  <div v-else class="flex gap-2">
+                    <v-btn variant="text" class="text-none" @click="cancelSection('basic')">Cancel</v-btn>
+                    <v-btn color="indigo-darken-2" variant="flat" class="text-none" @click="saveSection('basic')">Save</v-btn>
+                  </div>
                 </div>
               </div>
-            </div>
-            <v-row dense>
-              <v-col cols="12" md="6">
-                <v-text-field v-model="selectedDrama.drama_id" label="Drama ID" variant="underlined" readonly />
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-text-field v-model="selectedDrama.drama_sequence" label="Drama Seq" variant="underlined" :readonly="!editSection.basic" />
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-text-field v-model="selectedDrama.name" label="Name (EN)" variant="underlined" :readonly="!editSection.basic" />
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-text-field v-model="selectedDrama.name_in_korean" label="Name (KR)" variant="underlined" :readonly="!editSection.basic" />
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-select v-model="selectedDrama.type" :items="typeOptions" label="Type" variant="underlined" :disabled="!editSection.basic" />
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-select v-model="selectedDrama.genre" :items="genreOptions" multiple label="Genre" variant="underlined" :disabled="!editSection.basic" />
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-text-field v-model="selectedDrama.episode" label="Episodes" variant="underlined" :readonly="!editSection.basic" />
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-text-field v-model="selectedDrama.special_episode" label="Special Episodes" variant="underlined" :readonly="!editSection.basic" />
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-select v-model="selectedDrama.country" :items="countryOptions" label="Country" variant="underlined" :disabled="!editSection.basic" />
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-select v-model="selectedDrama.language" :items="languageOptions" label="Language" variant="underlined" :disabled="!editSection.basic" />
-              </v-col>
-              <v-col cols="12">
-                <v-autocomplete
-                    label="Starring"
-                    v-model="selectedDrama.starring"
-                    :items="artistOptions"
-                    :loading="artistsLoading"
-                    :item-title="getArtistLabel"
-                    item-value="id"
-                    multiple
-                    chips
-                    clearable
-                    variant="underlined"
-                    :disabled="!editSection.basic"
-                    hint="Select artists"
-                    persistent-hint>
-                  <template #item="{ props, item }">
-                  <v-list-item v-bind="props" :title="undefined" :subtitle="undefined">
-                      <template #prepend>
-                        <v-avatar size="32">
-                          <v-img :src="item.raw.image" alt="" />
-                        </v-avatar>
-                      </template>
-                      <v-list-item-title>{{ getArtistLabel(item.raw) }}</v-list-item-title>
-                      <v-list-item-subtitle>Birth: {{ formatBirthDate(item.raw.birth) }}</v-list-item-subtitle>
-                    </v-list-item>
-                  </template>
-                  <template #selection="{ item }">
-                    <v-chip size="small" class="ma-1" label>
-                      {{ getArtistLabel(item.raw) }}
-                    </v-chip>
-                  </template>
-                </v-autocomplete>
-              </v-col>
-              <v-col cols="12">
-                <div class="d-flex align-center gap-2">
-                  <v-text-field
-                      v-model="selectedDrama.thumbnail"
-                      label="Thumbnail URL"
+              <v-row dense>
+                <v-col cols="12" md="6">
+                  <v-text-field v-model="selectedDrama.drama_id" label="Drama ID" variant="underlined" readonly />
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-text-field v-model="selectedDrama.drama_sequence" label="Drama Seq" variant="underlined" :readonly="!editSection.basic" />
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-text-field v-model="selectedDrama.name" label="Name (EN)" variant="underlined" :readonly="!editSection.basic" />
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-text-field v-model="selectedDrama.name_in_korean" label="Name (KR)" variant="underlined" :readonly="!editSection.basic" />
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-select v-model="selectedDrama.type" :items="typeOptions" label="Type" variant="underlined" :readonly="!editSection.basic" />
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-select v-model="selectedDrama.genre" :items="genreOptions" multiple label="Genre" variant="underlined" :readonly="!editSection.basic" />
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-text-field v-model="selectedDrama.episode" label="Episodes" variant="underlined" :readonly="!editSection.basic" />
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-text-field v-model="selectedDrama.special_episode" label="Special Episodes" variant="underlined" :readonly="!editSection.basic" />
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-select v-model="selectedDrama.country" :items="countryOptions" label="Country" variant="underlined" :readonly="!editSection.basic" />
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-select v-model="selectedDrama.language" :items="languageOptions" label="Language" variant="underlined" :readonly="!editSection.basic" />
+                </v-col>
+                <v-col cols="12">
+                  <v-autocomplete
+                      label="Starring"
+                      v-model="selectedDrama.starring"
+                      :items="artistOptions"
+                      :loading="artistsLoading"
+                      :item-title="getArtistLabel"
+                      item-value="id"
+                      multiple
+                      chips
+                      :clearable="editSection.basic"
                       variant="underlined"
-                      :readonly="!editSection.basic" />
-                  <v-file-input
-                      v-if="editSection.basic"
-                      v-model="thumbnailFile"
-                      accept="image/*"
-                      label="Upload"
-                      prepend-icon="mdi-image"
-                      density="comfortable"
-                      hide-details />
-                  <v-btn
-                      v-if="editSection.basic"
-                      color="indigo"
-                      @click="uploadThumbnail"
-                      :disabled="!thumbnailFile">
-                    Upload
-                  </v-btn>
-                </div>
-              </v-col>
-            </v-row>
-
-            <v-divider class="my-4"></v-divider>
+                      :readonly="!editSection.basic"
+                      :hint="editSection.basic ? 'Select artists' : undefined"
+                      :persistent-hint="editSection.basic">
+                    <template #item="{ props, item }">
+                      <v-list-item v-bind="props" :title="undefined" :subtitle="undefined">
+                        <template #prepend>
+                          <v-avatar size="32">
+                            <v-img :src="item.raw.image" alt="" />
+                          </v-avatar>
+                        </template>
+                        <v-list-item-title>{{ getArtistLabel(item.raw) }}</v-list-item-title>
+                        <v-list-item-subtitle>Birth: {{ formatBirthDate(item.raw.birth) }}</v-list-item-subtitle>
+                      </v-list-item>
+                    </template>
+                    <template #selection="{ item }">
+                      <v-chip size="small" class="ma-1" label>
+                        {{ getArtistLabel(item.raw) }}
+                      </v-chip>
+                    </template>
+                  </v-autocomplete>
+                </v-col>
+                <v-col cols="12">
+                  <v-text-field
+                      v-if="!editSection.basic"
+                      v-model="selectedDrama.thumbnail"
+                      label="Thumbnail"
+                      variant="underlined"
+                      readonly />
+                  <div v-else class="drama-image-fields">
+                    <v-text-field
+                        v-model="selectedDrama.thumbnail"
+                        label="Thumbnail URL"
+                        variant="underlined" />
+                    <v-file-input
+                        v-model="thumbnailFile"
+                        accept="image/*"
+                        label="Choose Image"
+                        prepend-icon="mdi-image"
+                        density="comfortable"
+                        :multiple="false"
+                        show-size />
+                    <v-btn
+                        color="indigo"
+                        class="text-none"
+                        @click="uploadThumbnail"
+                        :disabled="!thumbnailFile">
+                      Upload
+                    </v-btn>
+                  </div>
+                </v-col>
+              </v-row>
+            </section>
 
             <!-- Part 2: Broadcast Info -->
-            <div class="flex justify-between items-center mb-2">
-              <h3 class="text-lg font-semibold">Broadcast Info</h3>
-              <div class="flex gap-2">
-                <v-btn icon variant="text" @click="startEdit('broadcast')" v-if="!editSection.broadcast">
-                  <v-icon>mdi-pencil</v-icon>
-                </v-btn>
-                <div v-if="editSection.broadcast" class="flex gap-2">
-                  <v-btn size="small" color="success" @click="saveSection('broadcast')">Save</v-btn>
-                  <v-btn size="small" color="error" @click="cancelSection('broadcast')">Cancel</v-btn>
+            <section v-show="activeSection === 'broadcast'" id="drama-panel-broadcast" role="tabpanel" aria-labelledby="drama-tab-broadcast">
+              <div class="drama-section-heading">
+                <div class="drama-section-title">
+                  <h3>Broadcast info</h3>
+                  <StatusChip :edit="editSection.broadcast"/>
+                </div>
+                <div class="flex gap-2">
+                  <v-btn v-if="!editSection.broadcast" prepend-icon="mdi-pencil-outline" variant="tonal" color="indigo-darken-2" class="text-none" @click="startEdit('broadcast')">Edit</v-btn>
+                  <div v-else class="flex gap-2">
+                    <v-btn variant="text" class="text-none" @click="cancelSection('broadcast')">Cancel</v-btn>
+                    <v-btn color="indigo-darken-2" variant="flat" class="text-none" @click="saveSection('broadcast')">Save</v-btn>
+                  </div>
                 </div>
               </div>
-            </div>
-            <v-row dense>
-              <v-col cols="12" md="4">
-                <v-select v-model="selectedDrama.broadcast_year" :items="broadcastYears" label="Year" variant="underlined" :disabled="!editSection.broadcast" />
-              </v-col>
-              <v-col cols="12" md="4">
-                <v-select v-model="selectedDrama.broadcast_day" :items="broadcastDays" multiple label="Day" variant="underlined" :disabled="!editSection.broadcast" />
-              </v-col>
-              <v-col cols="12" md="4">
-                <v-menu
-                    v-model="broadcastTimeMenu"
-                    :close-on-content-click="false"
-                    :disabled="!editSection.broadcast"
-                    transition="scale-transition"
-                    offset-y>
-                  <template #activator="{ props }">
-                    <v-text-field
-                        v-model="selectedDrama.broadcast_time"
-                        label="Time"
-                        variant="underlined"
-                        readonly
-                        v-bind="editSection.broadcast ? props : {}" />
-                  </template>
-                  <v-list>
-                    <v-list-item>
-                      <input
-                          type="time"
+              <v-row dense>
+                <v-col cols="12" md="4">
+                  <v-select v-model="selectedDrama.broadcast_year" :items="broadcastYears" label="Year" variant="underlined" :readonly="!editSection.broadcast" />
+                </v-col>
+                <v-col cols="12" md="4">
+                  <v-select v-model="selectedDrama.broadcast_day" :items="broadcastDays" multiple label="Day" variant="underlined" :readonly="!editSection.broadcast" />
+                </v-col>
+                <v-col cols="12" md="4">
+                  <v-menu
+                      v-model="broadcastTimeMenu"
+                      :close-on-content-click="false"
+                      :disabled="!editSection.broadcast"
+                      transition="scale-transition"
+                      offset-y>
+                    <template #activator="{ props }">
+                      <v-text-field
                           v-model="selectedDrama.broadcast_time"
-                          class="p-2 border rounded"
-                          :disabled="!editSection.broadcast"
-                          @change="broadcastTimeMenu = false"
-                      />
-                    </v-list-item>
-                  </v-list>
-                </v-menu>
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-menu v-model="onAirMenu" :close-on-content-click="false" :disabled="!editSection.broadcast" transition="scale-transition" offset-y>
-                  <template #activator="{ props }">
-                    <v-text-field
-                        :model-value="formatDate(selectedDrama.onair_date)"
-                        label="On-Air Date"
-                        variant="underlined"
-                        readonly
-                        v-bind="editSection.broadcast ? props : {}" />
-                  </template>
-                  <v-date-picker
-                      v-model="onAirPicker"
-                      @update:model-value="val => { selectedDrama.onair_date = val; onAirMenu = false; }"
-                      no-title color="primary" />
-                </v-menu>
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-menu v-model="finaleMenu" :close-on-content-click="false" :disabled="!editSection.broadcast" transition="scale-transition" offset-y>
-                  <template #activator="{ props }">
-                    <v-text-field
-                        :model-value="formatDate(selectedDrama.finale)"
-                        label="Finale Date"
-                        variant="underlined"
-                        readonly
-                        v-bind="editSection.broadcast ? props : {}" />
-                  </template>
-                  <v-date-picker
-                      v-model="finalePicker"
-                      @update:model-value="val => { selectedDrama.finale = val; finaleMenu = false; }"
-                      no-title color="primary" />
-                </v-menu>
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-select v-model="selectedDrama.premiere_channel" :items="premiereOptions" multiple label="Premiere Channel" variant="underlined" :disabled="!editSection.broadcast" />
-              </v-col>
-              <v-col cols="12" md="6">
-                <v-select v-model="selectedDrama.streaming" :items="streamingOptions" multiple label="Streaming" variant="underlined" :disabled="!editSection.broadcast" />
-              </v-col>
-            </v-row>
-
-            <v-divider class="my-4"></v-divider>
+                          label="Time"
+                          variant="underlined"
+                          readonly
+                          v-bind="editSection.broadcast ? props : {}" />
+                    </template>
+                    <v-list>
+                      <v-list-item>
+                        <input
+                            type="time"
+                            v-model="selectedDrama.broadcast_time"
+                            class="drama-time-input"
+                            :disabled="!editSection.broadcast"
+                            @change="broadcastTimeMenu = false"
+                        />
+                      </v-list-item>
+                    </v-list>
+                  </v-menu>
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-menu v-model="onAirMenu" :close-on-content-click="false" :disabled="!editSection.broadcast" transition="scale-transition" offset-y>
+                    <template #activator="{ props }">
+                      <v-text-field
+                          :model-value="formatDate(selectedDrama.onair_date)"
+                          label="On-Air Date"
+                          variant="underlined"
+                          readonly
+                          v-bind="editSection.broadcast ? props : {}" />
+                    </template>
+                    <v-date-picker
+                        v-model="onAirPicker"
+                        @update:model-value="val => { selectedDrama.onair_date = val; onAirMenu = false; }"
+                        no-title color="primary" />
+                  </v-menu>
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-menu v-model="finaleMenu" :close-on-content-click="false" :disabled="!editSection.broadcast" transition="scale-transition" offset-y>
+                    <template #activator="{ props }">
+                      <v-text-field
+                          :model-value="formatDate(selectedDrama.finale)"
+                          label="Finale Date"
+                          variant="underlined"
+                          readonly
+                          v-bind="editSection.broadcast ? props : {}" />
+                    </template>
+                    <v-date-picker
+                        v-model="finalePicker"
+                        @update:model-value="val => { selectedDrama.finale = val; finaleMenu = false; }"
+                        no-title color="primary" />
+                  </v-menu>
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-select v-model="selectedDrama.premiere_channel" :items="premiereOptions" multiple label="Premiere Channel" variant="underlined" :readonly="!editSection.broadcast" />
+                </v-col>
+                <v-col cols="12" md="6">
+                  <v-select v-model="selectedDrama.streaming" :items="streamingOptions" multiple label="Streaming" variant="underlined" :readonly="!editSection.broadcast" />
+                </v-col>
+              </v-row>
+            </section>
 
             <!-- Part 3: Production Info -->
-            <div class="flex justify-between items-center mb-2">
-              <h3 class="text-lg font-semibold">Production Info</h3>
-              <div class="flex gap-2">
-                <v-btn icon variant="text" @click="startEdit('cast')" v-if="!editSection.cast">
-                  <v-icon>mdi-pencil</v-icon>
-                </v-btn>
-                <div v-if="editSection.cast" class="flex gap-2">
-                  <v-btn size="small" color="success" @click="saveSection('cast')">Save</v-btn>
-                  <v-btn size="small" color="error" @click="cancelSection('cast')">Cancel</v-btn>
+            <section v-show="activeSection === 'cast'" id="drama-panel-cast" role="tabpanel" aria-labelledby="drama-tab-cast">
+              <div class="drama-section-heading">
+                <div class="drama-section-title">
+                  <h3>Production info</h3>
+                  <StatusChip :edit="editSection.cast"/>
+                </div>
+                <div class="flex gap-2">
+                  <v-btn v-if="!editSection.cast" prepend-icon="mdi-pencil-outline" variant="tonal" color="indigo-darken-2" class="text-none" @click="startEdit('cast')">Edit</v-btn>
+                  <div v-else class="flex gap-2">
+                    <v-btn variant="text" class="text-none" @click="cancelSection('cast')">Cancel</v-btn>
+                    <v-btn color="indigo-darken-2" variant="flat" class="text-none" @click="saveSection('cast')">Save</v-btn>
+                  </div>
                 </div>
               </div>
-            </div>
-            <v-row dense>
-              <v-col cols="12">
-                <v-combobox
-                    label="Director"
-                    v-model="selectedDrama.director"
-                    multiple
-                    chips
-                    clearable
-                    variant="underlined"
-                    :disabled="!editSection.cast"
-                    hint="Press Enter to add"
-                    persistent-hint/>
-              </v-col>
-              <v-col cols="12">
-                <v-combobox
-                    label="Production"
-                    v-model="selectedDrama.production"
-                    multiple
-                    chips
-                    clearable
-                    variant="underlined"
-                    :disabled="!editSection.cast"
-                    hint="Press Enter to add"
-                    persistent-hint/>
-              </v-col>
-              <v-col cols="12">
-                <v-combobox
-                    label="Screenwriter"
-                    v-model="selectedDrama.screenwriter"
-                    multiple
-                    chips
-                    clearable
-                    variant="underlined"
-                    :disabled="!editSection.cast"
-                    hint="Press Enter to add"
-                    persistent-hint/>
-              </v-col>
-            </v-row>
+              <v-row dense>
+                <v-col cols="12">
+                  <v-combobox
+                      label="Director"
+                      v-model="selectedDrama.director"
+                      multiple
+                      chips
+                      :clearable="editSection.cast"
+                      variant="underlined"
+                      :readonly="!editSection.cast"
+                      :hint="editSection.cast ? 'Press Enter to add' : undefined"
+                      :persistent-hint="editSection.cast"/>
+                </v-col>
+                <v-col cols="12">
+                  <v-combobox
+                      label="Production"
+                      v-model="selectedDrama.production"
+                      multiple
+                      chips
+                      :clearable="editSection.cast"
+                      variant="underlined"
+                      :readonly="!editSection.cast"
+                      :hint="editSection.cast ? 'Press Enter to add' : undefined"
+                      :persistent-hint="editSection.cast"/>
+                </v-col>
+                <v-col cols="12">
+                  <v-combobox
+                      label="Screenwriter"
+                      v-model="selectedDrama.screenwriter"
+                      multiple
+                      chips
+                      :clearable="editSection.cast"
+                      variant="underlined"
+                      :readonly="!editSection.cast"
+                      :hint="editSection.cast ? 'Press Enter to add' : undefined"
+                      :persistent-hint="editSection.cast"/>
+                </v-col>
+              </v-row>
+            </section>
           </div>
         </v-card-text>
-        <v-card-actions class="justify-end">
-          <v-btn variant="text" @click="showDialog = false">Close</v-btn>
-        </v-card-actions>
       </v-card>
     </v-dialog>
-
-    <!-- Pagination -->
-    <div class="flex justify-between items-center mt-4">
-      <div class="flex items-center gap-2">
-        <span class="text-sm text-gray-600">Rows per page:</span>
-        <select v-model="limit" class="border border-gray-300 rounded px-2 py-1">
-          <option v-for="n in [10, 20, 50]" :key="n" :value="n">{{ n }}</option>
-        </select>
-      </div>
-      <div class="flex items-center gap-2">
-        <button @click="onPageChange(1)" :disabled="page === 1" class="px-3 py-1 rounded border disabled:opacity-50">First</button>
-        <button @click="onPageChange(page - 1)" :disabled="page === 1" class="px-3 py-1 rounded border disabled:opacity-50">Prev</button>
-        <span class="text-sm text-gray-600">Page {{ page }} of {{ totalPages }}</span>
-        <button @click="onPageChange(page + 1)" :disabled="page === totalPages" class="px-3 py-1 rounded border disabled:opacity-50">Next</button>
-        <button @click="onPageChange(totalPages)" :disabled="page === totalPages" class="px-3 py-1 rounded border disabled:opacity-50">Last</button>
-      </div>
-    </div>
-  </div>
+  </section>
 </template>
 
 <style scoped>
+.drama-page,
+.drama-dialog {
+  --drama-divider: rgba(var(--v-theme-on-surface), 0.12);
+  --drama-muted: rgba(var(--v-theme-on-surface), 0.7);
+  --drama-tint: rgba(99, 102, 241, 0.12);
+}
+
+.drama-page {
+  min-height: 100%;
+  padding: clamp(1rem, 3vw, 2.5rem);
+  background: color-mix(in srgb, rgb(var(--v-theme-background)), #6276a0 5%);
+  color: rgb(var(--v-theme-on-background));
+}
+
+.drama-shell {
+  max-width: 90rem;
+  margin-inline: auto;
+  container-type: inline-size;
+}
+
+.drama-heading,
+.drama-pagination,
+.drama-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.drama-heading {
+  flex-wrap: wrap;
+  margin-block-end: 1.4rem;
+}
+
+.drama-heading h1,
+.drama-dialog-header h2 {
+  margin: 0;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+
+.drama-heading h1 {
+  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  line-height: 1.15;
+}
+
+.drama-heading-title {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.drama-heading-title p {
+  margin-block: 0.25rem 0;
+  color: var(--drama-muted);
+  font-size: 0.875rem;
+}
+
+.drama-heading-icon {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border: 1px solid var(--drama-divider);
+  border-radius: 0.85rem;
+  background: var(--drama-tint);
+}
+
+.drama-add-button {
+  border-radius: 0.65rem;
+}
+
+.drama-directory {
+  border: 1px solid var(--drama-divider);
+  border-radius: 1.15rem;
+  border-top: 3px solid #5252bd;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+}
+
+/* Match the Tailwind filter inputs: 44px tall, gray-300 outline, indigo focus */
+.drama-artist-filter :deep(.v-field) {
+  --v-field-input-min-height: 44px;
+  min-height: 44px;
+  font-size: 0.875rem;
+}
+
+.drama-artist-filter :deep(.v-field__outline) {
+  color: #d1d5db;
+  --v-field-border-opacity: 1;
+}
+
+.drama-artist-filter :deep(.v-field--focused .v-field__outline) {
+  color: #6366f1;
+}
+
+.drama-row-actions,
+.drama-pager,
+.drama-page-size,
+.drama-identity,
+.drama-detail-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.drama-heading .v-btn,
+.drama-row-actions .v-btn,
+.drama-pager .v-btn,
+.drama-dialog-actions .v-btn {
+  min-height: 44px;
+}
+
+.drama-list-state {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  padding: 1.25rem;
+}
+
+.drama-list-state .v-skeleton-loader {
+  width: 100%;
+}
+
+.drama-empty-state {
+  min-height: 13rem;
+  align-content: center;
+  justify-items: center;
+  color: var(--drama-muted);
+  text-align: center;
+}
+
+.drama-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: 0.875rem;
+}
+
+.drama-table th,
+.drama-table td {
+  padding: 0.8rem clamp(0.45rem, 1.25cqw, 1rem);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.drama-table thead {
+  background: rgba(var(--v-theme-on-surface), 0.035);
+}
+
+.drama-table thead th,
+.drama-mobile-label {
+  color: var(--drama-muted);
+  font-size: 0.77rem;
+  font-weight: 650;
+}
+
+.drama-table tbody tr {
+  transition: background-color 140ms ease;
+}
+
+.drama-table tbody tr + tr {
+  border-top: 1px solid var(--drama-divider);
+}
+
+.drama-table tbody tr:hover,
+.drama-table tbody tr:focus-within {
+  background: rgba(var(--v-theme-on-surface), 0.026);
+}
+
+.drama-identity,
+.drama-detail-title {
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+/* 2:3 poster thumbnail */
+.drama-poster {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.5rem;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: 0.5rem;
+  background: var(--drama-tint);
+  color: rgb(var(--v-theme-on-surface));
+  font-weight: 700;
+}
+
+.drama-poster .v-img {
+  width: 100%;
+  height: 100%;
+}
+
+.drama-poster-lg {
+  width: 2.75rem;
+}
+
+.drama-name {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.drama-name strong {
+  font-size: 0.95rem;
+  line-height: 1.25;
+}
+
+.drama-name small,
+.drama-page-range,
+.drama-page-size,
+.drama-dialog-header p {
+  color: var(--drama-muted);
+  font-weight: 400;
+}
+
+.drama-name .drama-korean-name {
+  color: inherit;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.drama-number,
+.drama-page-number,
+.drama-page-range {
+  font-variant-numeric: tabular-nums;
+}
+
+.drama-type-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.14rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: rgba(var(--v-theme-on-surface), 0.07);
+}
+
+.drama-type-drama {
+  background: rgba(124, 77, 196, 0.13);
+}
+
+.drama-type-movie {
+  background: rgba(54, 124, 202, 0.14);
+}
+
+.drama-type-variety {
+  background: rgba(214, 138, 38, 0.15);
+}
+
+.drama-table .drama-actions-heading {
+  text-align: end;
+}
+
+.drama-row-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.15rem;
+}
+
+.drama-mobile-label {
+  display: none;
+}
+
+.drama-pagination {
+  flex-wrap: wrap;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--drama-divider);
+  font-size: 0.85rem;
+}
+
+.drama-page-size select {
+  min-height: 44px;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--drama-divider);
+  border-radius: 0.5rem;
+  color: rgb(var(--v-theme-on-surface));
+  background: rgb(var(--v-theme-surface));
+}
+
+.drama-pager {
+  gap: 0.15rem;
+}
+
+.drama-dialog.v-card {
+  border-radius: 1rem;
+}
+
+.drama-dialog-header {
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--drama-divider);
+}
+
+.drama-dialog-header h2 {
+  font-size: 1.35rem;
+  line-height: 1.25;
+}
+
+.drama-dialog-header p {
+  margin: 0.2rem 0 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.drama-dialog-header .v-btn {
+  flex: none;
+}
+
+.drama-dialog-actions {
+  justify-content: flex-end;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--drama-divider);
+}
+
+.drama-dialog-body {
+  overflow-x: hidden;
+  background: color-mix(in srgb, rgb(var(--v-theme-surface)), #6276a0 2%);
+}
+
+.drama-detail-tabs {
+  flex-shrink: 0;
+  padding-inline: 0.65rem;
+  border-bottom: 1px solid var(--drama-divider);
+}
+
+.drama-detail-tabs .v-tab {
+  min-width: 5rem;
+}
+
+.edit-dot {
+  width: 0.42rem;
+  height: 0.42rem;
+  margin-inline-start: 0.45rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.drama-section-heading,
+.drama-section-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.drama-section-heading {
+  justify-content: space-between;
+  margin-bottom: 1.1rem;
+}
+
+.drama-section-heading h3,
+.drama-form-heading h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.drama-form-heading {
+  padding-bottom: 0.85rem;
+}
+
+.drama-form-divider {
+  margin-block: 1.1rem 1.4rem;
+}
+
+.drama-image-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: start;
+  gap: 0.5rem;
+}
+
+.drama-time-input {
+  padding: 0.5rem;
+  border: 1px solid var(--drama-divider, rgba(0, 0, 0, 0.12));
+  border-radius: 0.5rem;
+}
+
 :global(.artist-filter-menu .v-list-item-title),
 :global(.artist-filter-menu .v-list-item-subtitle),
 .artist-filter-menu__title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@container (max-width: 700px) {
+  .drama-table,
+  .drama-table tbody {
+    display: block;
+  }
+
+  .drama-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .drama-table tbody {
+    display: grid;
+    gap: 0.7rem;
+    padding: 0.75rem;
+  }
+
+  .drama-table tbody tr,
+  .drama-table tbody tr + tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+    padding: 0.85rem;
+    border: 1px solid var(--drama-divider);
+    border-radius: 0.85rem;
+  }
+
+  .drama-table tbody th,
+  .drama-table tbody td {
+    display: block;
+    padding: 0;
+  }
+
+  .drama-table .drama-identity-cell,
+  .drama-table .drama-actions-cell {
+    grid-column: 1 / -1;
+  }
+
+  .drama-table .drama-actions-cell {
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--drama-divider);
+  }
+
+  .drama-mobile-label {
+    display: block;
+    margin-bottom: 0.22rem;
+  }
+}
+
+@container (max-width: 510px) {
+  .drama-pagination {
+    gap: 0.5rem;
+  }
+
+  .drama-pager {
+    justify-content: space-between;
+    width: 100%;
+  }
+}
+
+@media (max-width: 599px) {
+  .drama-image-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

@@ -191,6 +191,8 @@ class AdminArtistController:
                 "tiktok_id": artist.tiktok_id,
                 "bilibili_id": artist.bilibili_id,
                 "weibo_id": artist.weibo_id,
+                "weibo_supertalk_id": artist.weibo_supertalk_id,
+                "rednote_id": artist.rednote_id,
                 # music
                 "spotify_id": artist.spotify_id,
                 "youtube_id": artist.youtube_id,
@@ -216,6 +218,10 @@ class AdminArtistController:
         """
         try:
             data = request.get_json()
+            try:
+                sns_ids = ArtistService.normalize_optional_sns_ids(data)
+            except ValueError as error:
+                return jsonify({"error": str(error)}), 400
 
             # required data fields
             required_fields = {
@@ -330,7 +336,8 @@ class AdminArtistController:
                 spotify_id = spotify_id,
                 apple_id = apple_id,
                 melon_id = melon_id,
-                genie_id = genie_id
+                genie_id = genie_id,
+                **sns_ids
             )
             artist.save()
 
@@ -365,7 +372,10 @@ class AdminArtistController:
         """
         try:
             data = request.get_json()
-            # print(data)
+            try:
+                sns_ids = ArtistService.normalize_optional_sns_ids(data)
+            except ValueError as error:
+                return jsonify({"error": str(error)}), 400
 
             artist = Artists.objects(id=artist_id).first()
             if not artist:
@@ -388,7 +398,9 @@ class AdminArtistController:
 
             # update fields
             for key, value in data.items():
-                if key in sns_fields:
+                if key in sns_ids:
+                    setattr(artist, key, sns_ids[key])
+                elif key in sns_fields:
                     # threads
                     if key == "threads":
                         if value in ("", None):
