@@ -41,9 +41,21 @@
     <!-- ===== Content wrapper ===== -->
     <div class="mx-auto w-full max-w-7xl px-6 pt-10 pb-0">
 
+      <!-- ===== LOADING ===== -->
+      <div v-if="artistStore.loading" class="flex justify-center">
+        <v-progress-circular indeterminate color="grey" />
+      </div>
+
+      <!-- ===== LOAD FAILED ===== -->
+      <div v-else-if="artistStore.loadError && !hasRednote" class="flex justify-center">
+        <div class="bg-red-50 text-red-500 px-4 py-2 rounded-md text-sm font-medium">
+          {{ $t('Unable to load artist information. Please try again.') }}
+        </div>
+      </div>
+
       <!-- ===== NO REDNOTE ACCOUNT ===== -->
       <div
-        v-if="!hasRednote"
+        v-else-if="!hasRednote"
         class="flex justify-center"
       >
         <div class="flex items-center bg-red-50 text-red-500 px-4 py-2 rounded-md">
