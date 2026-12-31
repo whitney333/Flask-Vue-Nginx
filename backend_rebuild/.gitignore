@@ -8,6 +8,8 @@ instance/*
 .env
 .env.development
 .env.production
+.env.local_docker
+MongoDB.pem
 firebase/venv/serviceAccountKey.json
 cert
 
