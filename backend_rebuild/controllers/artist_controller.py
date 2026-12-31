@@ -3,7 +3,12 @@ from models.tenant_model import Tenant
 from flask import jsonify, request
 import datetime
 import json
+import logging
+from bson.errors import InvalidId
 from services.artist_service import ArtistService
+from services.drama_service import DramaService
+
+logger = logging.getLogger(__name__)
 
 
 class ArtistsController:
@@ -145,4 +150,36 @@ class ArtistsController:
                 "status": "error",
                 "error_code": "INTERNAL_SERVER_ERROR",
                 "message": str(e)
+            }), 500
+
+    @staticmethod
+    def get_artist_dramas(artist_id):
+        try:
+            data = DramaService.get_dramas_by_artist(artist_id)
+
+            return jsonify({
+                "status": "success",
+                "data": data,
+                "count": len(data)
+            }), 200
+
+        except InvalidId as e:
+            return jsonify({
+                "status": "error",
+                "error_code": "INVALID_PARAMETER",
+                "message": str(e)
+            }), 400
+        except ValueError as e:
+            return jsonify({
+                "status": "error",
+                "error_code": "ARTIST_NOT_FOUND",
+                "message": str(e)
+            }), 404
+        except Exception:
+            # keep the details in the server log, not in the response
+            logger.exception("Failed to get dramas of artist %s", artist_id)
+            return jsonify({
+                "status": "error",
+                "error_code": "INTERNAL_SERVER_ERROR",
+                "message": "Failed to retrieve dramas"
             }), 500

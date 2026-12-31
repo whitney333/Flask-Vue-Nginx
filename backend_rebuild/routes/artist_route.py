@@ -17,6 +17,11 @@ def create_artist():
 def get_artist_by_id(artist_id):
     return ArtistsController.get_artist_by_id(artist_id)
 
+@artist_bp.route("/v1/artist/<string:artist_id>/dramas", methods=["GET"])
+@auth_required
+def get_artist_dramas(artist_id):
+    return ArtistsController.get_artist_dramas(artist_id)
+
 @artist_bp.route("/v1/artist/all", methods=["GET"])
 @auth_required
 def get_all_artist():
